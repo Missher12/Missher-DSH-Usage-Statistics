@@ -6,7 +6,7 @@ import { UsageInsightsSection } from '../../src/client/UsageInsightsSection.tsx'
 import type { UsageInsightsSectionInjected, UsageInsightsSectionProps } from '../../src/client/UsageInsightsSection.tsx'
 import { en, zh, type UsageInsightsLocaleKey } from '../../src/client/locales.ts'
 import { setParticleColor } from '../../src/client/particle-color.ts'
-import { resetUsageSnapshotForTest } from '../../src/client/snapshot-cache.ts'
+import { readUsageSnapshot, resetUsageSnapshotForTest, writeUsageSnapshot } from '../../src/client/snapshot-cache.ts'
 
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -31,7 +31,7 @@ const SNAPSHOT: UsageInsightsSnapshot = {
   generatedAt: Date.parse('2026-08-18T00:00:00.000Z'),
   timeZone: 'Asia/Shanghai',
   sessionCount: 8,
-  omittedSessions: 1,
+  omittedSessions: 0,
   incompleteUsageSamples: 2,
   summary: {
     totalTokens: 96_500,
@@ -111,6 +111,7 @@ describe('UsageInsightsSection', () => {
       await Promise.resolve()
     })
     expect(screen.getByText('96.5K')).toBeTruthy()
+    expect(screen.getByText(en.partial.replace('{sessions}', '0').replace('{samples}', '2'))).toBeTruthy()
   })
 
   it('accepts the original response when it settles after the first-load timeout', async () => {
@@ -144,7 +145,7 @@ describe('UsageInsightsSection', () => {
     expect(screen.getByText('15.7K')).toBeTruthy()
     expect(screen.getByText('6h 22m')).toBeTruthy()
     expect(screen.getAllByText('22')).toHaveLength(2)
-    expect(screen.getByRole('status').textContent).toContain('1')
+    expect(screen.getByRole('status').textContent).toContain('2 token records')
     expect(view.container.querySelectorAll('[data-activity-day]')).toHaveLength(371)
     expect(screen.getByText('58%')).toBeTruthy()
     expect(screen.getByText('deepseek/deepseek-v4-flash')).toBeTruthy()
@@ -290,12 +291,16 @@ describe('UsageInsightsSection', () => {
 
   it('does not update state after either pending load outcome is unmounted', async () => {
     const resolved = Promise.withResolvers<UsageInsightsSnapshot>()
-    const first = render(<UsageInsightsSection {...props(() => resolved.promise)} />)
+    const firstLoad = vi.fn(() => resolved.promise)
+    const first = render(<UsageInsightsSection {...props(firstLoad)} />)
+    await waitFor(() => { expect(firstLoad).toHaveBeenCalledTimes(1) })
     first.unmount()
     await act(async () => { resolved.resolve(SNAPSHOT) })
 
     const rejected = Promise.withResolvers<UsageInsightsSnapshot>()
-    const second = render(<UsageInsightsSection {...props(() => rejected.promise)} />)
+    const secondLoad = vi.fn(() => rejected.promise)
+    const second = render(<UsageInsightsSection {...props(secondLoad)} />)
+    await waitFor(() => { expect(secondLoad).toHaveBeenCalledTimes(1) })
     second.unmount()
     await act(async () => { rejected.reject(new Error('late failure')) })
   })
@@ -303,6 +308,7 @@ describe('UsageInsightsSection', () => {
   it('shows a partial notice for either omission source independently', async () => {
     const omittedOnly = {
       ...SNAPSHOT,
+      omittedSessions: 1,
       incompleteUsageSamples: 0,
     }
     const first = render(<UsageInsightsSection {...props(async () => omittedOnly)} />)
@@ -313,8 +319,80 @@ describe('UsageInsightsSection', () => {
       ...SNAPSHOT,
       omittedSessions: 0,
     }
-    render(<UsageInsightsSection {...props(async () => incompleteOnly)} />)
+    const load = vi.fn(async () => incompleteOnly)
+    render(<UsageInsightsSection {...props(load)} />)
     expect(await screen.findByRole('status')).toBeTruthy()
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('automatically completes a partial first load with a fresh wait for the next batch', async () => {
+    vi.useFakeTimers()
+    const first = Promise.withResolvers<UsageInsightsSnapshot>()
+    const next = Promise.withResolvers<UsageInsightsSnapshot>()
+    const load = vi.fn<UsageInsightsSectionInjected['load']>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(next.promise)
+    const view = render(<UsageInsightsSection {...props(load)} />)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000)
+      first.resolve({ ...SNAPSHOT, sessionCount: 6, omittedSessions: 2 })
+    })
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(view.container.querySelector('section')?.getAttribute('aria-busy')).toBe('true')
+    expect(readUsageSnapshot()).toBeUndefined()
+    expect(view.container.querySelector('button[aria-label="Refresh usage"]')?.hasAttribute('disabled')).toBe(true)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_000) })
+    expect(view.container.querySelector('section')?.getAttribute('aria-busy')).toBe('true')
+    await act(async () => { next.resolve(SNAPSHOT) })
+    expect(view.container.querySelector('section')?.getAttribute('aria-busy')).toBe('false')
+    expect(readUsageSnapshot()).toEqual(SNAPSHOT)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops at a persistent omission without replacing the last complete cache', async () => {
+    vi.useFakeTimers()
+    writeUsageSnapshot(SNAPSHOT)
+    const load = vi.fn(async () => ({ ...SNAPSHOT, sessionCount: 0, omittedSessions: 1, incompleteUsageSamples: 0 }))
+    const view = render(<UsageInsightsSection {...props(load)} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000) })
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(view.container.querySelector('section')?.getAttribute('aria-busy')).toBe('false')
+    expect(screen.getByText(en.partial.replace('{sessions}', '1').replace('{samples}', '0'))).toBeTruthy()
+    expect(screen.queryByText(en.empty)).toBeNull()
+    expect(readUsageSnapshot()).toEqual(SNAPSHOT)
+  })
+
+  it('completes after four batches while omissions keep falling', async () => {
+    vi.useFakeTimers()
+    const load = vi.fn<UsageInsightsSectionInjected['load']>()
+      .mockResolvedValueOnce({ ...SNAPSHOT, sessionCount: 5, omittedSessions: 3 })
+      .mockResolvedValueOnce({ ...SNAPSHOT, sessionCount: 6, omittedSessions: 2 })
+      .mockResolvedValueOnce({ ...SNAPSHOT, sessionCount: 7, omittedSessions: 1 })
+      .mockResolvedValue(SNAPSHOT)
+    const view = render(<UsageInsightsSection {...props(load)} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000) })
+
+    expect(load).toHaveBeenCalledTimes(4)
+    expect(view.container.querySelector('section')?.getAttribute('aria-busy')).toBe('false')
+    expect(readUsageSnapshot()).toEqual(SNAPSHOT)
+  })
+
+  it('does not start another batch after a continuing visit is closed', async () => {
+    const next = Promise.withResolvers<UsageInsightsSnapshot>()
+    const load = vi.fn<UsageInsightsSectionInjected['load']>()
+      .mockResolvedValueOnce({ ...SNAPSHOT, sessionCount: 6, omittedSessions: 2 })
+      .mockReturnValueOnce(next.promise)
+      .mockResolvedValue(SNAPSHOT)
+    const view = render(<UsageInsightsSection {...props(load)} />)
+    await waitFor(() => { expect(load).toHaveBeenCalledTimes(2) })
+    view.unmount()
+    await act(async () => { next.resolve({ ...SNAPSHOT, sessionCount: 7, omittedSessions: 1 }) })
+
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(readUsageSnapshot()).toBeUndefined()
   })
 })
 

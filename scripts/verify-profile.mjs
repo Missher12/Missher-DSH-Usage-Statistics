@@ -99,11 +99,14 @@ try {
   const cacheBefore=await readFile(cachePath)
   const cache=JSON.parse(cacheBefore)
   assert.deepEqual(cache.unit,{name:'missher_usage_statistics',version:1})
-  assert.equal(cache.tables.sessions['usage-statistics-validation-v4'].schemaVersion,5)
+  const sessionId='usage-statistics-validation-v4'
+  assert.equal(cache.global[sessionId].schemaVersion,5)
   // Simulate a valid previous-release cache. Only derived facts may be rebuilt.
   const legacy=structuredClone(cache)
-  legacy.tables.sessions['usage-statistics-validation-v4'].schemaVersion=3
-  delete legacy.tables.sessions['usage-statistics-validation-v4'].row.hourly
+  legacy.tables.sessions[sessionId]=legacy.global[sessionId]
+  legacy.global=null
+  legacy.tables.sessions[sessionId].schemaVersion=3
+  delete legacy.tables.sessions[sessionId].row.hourly
   await writeFile(cachePath,JSON.stringify(legacy))
   await bootAndRead('upgraded-v3')
   assert.deepEqual(await readFile(cachePath),cacheBefore)

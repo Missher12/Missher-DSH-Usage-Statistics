@@ -5,6 +5,7 @@ import type {
   UsageActivityDay,
   UsageFeature,
   UsageInsightsSnapshot,
+  UsageTokenBuckets,
 } from './types.ts'
 import { usageDateKey } from './calendar.ts'
 
@@ -19,6 +20,21 @@ interface DayTotals {
   humanMessages: number
   tokens: number
   toolCalls: number
+}
+
+/** Merged statistics before calendar display, rankings and null handling. */
+export interface UsageTotals {
+  tokens: UsageTokenBuckets
+  validUsageSamples: number
+  incompleteUsageSamples: number
+  completedTurnCount: number
+  longestSessionMs: number
+  days: ReadonlyMap<string, DayTotals>
+  hourlyTokens: number[]
+  models: ReadonlyMap<string, number>
+  reasoningEfforts: ReadonlyMap<string, number>
+  skills: ReadonlyMap<string, number>
+  tools: ReadonlyMap<string, number>
 }
 
 /** Parse a canonical date key onto the UTC calendar arithmetic plane. */
@@ -40,7 +56,7 @@ function mergeCounts(target: Map<string, number>, values: Record<string, number>
 }
 
 /** Resolve a deterministic most-used key. */
-function mostUsed(values: Map<string, number>): string | null {
+function mostUsed(values: ReadonlyMap<string, number>): string | null {
   return [...values]
     .sort(([leftName, leftCount], [rightName, rightCount]) =>
       rightCount - leftCount || leftName.localeCompare(rightName))[0]?.[0] ?? null
@@ -90,10 +106,9 @@ export function aggregateUsageRows(
   rows: readonly SessionUsageRow[],
   options: AggregateUsageOptions,
 ): UsageInsightsSnapshot {
-  // Validate once even when there are no rows.
   const today = usageDateKey(options.now, options.timeZone)
   const days = new Map<string, DayTotals>()
-  const hourly = { date: today, tokens: Array<number>(24).fill(0) }
+  const hourlyTokens = Array<number>(24).fill(0)
   const models = new Map<string, number>()
   const efforts = new Map<string, number>()
   const skills = new Map<string, number>()
@@ -121,7 +136,7 @@ export function aggregateUsageRows(
     mergeCounts(skills, row.skills)
     mergeCounts(tools, row.tools)
     for (const hour of row.hourly) {
-      if (hour.date === today) hourly.tokens[hour.hour]! += hour.tokens
+      if (hour.date === today) hourlyTokens[hour.hour]! += hour.tokens
     }
     for (const day of row.daily) {
       const total = days.get(day.date) ?? { humanMessages: 0, tokens: 0, toolCalls: 0 }
@@ -132,9 +147,28 @@ export function aggregateUsageRows(
     }
   }
 
-  const humanDays = new Set([...days].filter(([, day]) => day.humanMessages > 0).map(([date]) => date))
-  const tokenDays = [...days.values()].map(day => day.tokens)
-  const peakDailyTokens = validUsageSamples === 0 ? null : Math.max(0, ...tokenDays)
+  return usageSnapshot({
+    tokens: { uncachedInput, output, cacheRead, cacheWrite },
+    validUsageSamples, incompleteUsageSamples, completedTurnCount, longestSessionMs,
+    days, hourlyTokens, models, reasoningEfforts: efforts, skills, tools,
+  }, rows.length, today, options)
+}
+
+/** Keep date arithmetic, display levels and locale-sensitive tie breaks shared. */
+export function usageSnapshot(
+  totals: UsageTotals,
+  sessionCount: number,
+  today: string,
+  options: AggregateUsageOptions,
+): UsageInsightsSnapshot {
+  const { days, models, reasoningEfforts, skills, tools, validUsageSamples } = totals
+  const { uncachedInput, output, cacheRead, cacheWrite } = totals.tokens
+  const humanDays = new Set<string>()
+  let peakDailyTokens = 0
+  for (const [date, day] of days) {
+    if (day.humanMessages > 0) humanDays.add(date)
+    peakDailyTokens = Math.max(peakDailyTokens, day.tokens)
+  }
   const totalTokens = validUsageSamples === 0
     ? null
     : uncachedInput + output + cacheRead + cacheWrite
@@ -168,26 +202,26 @@ export function aggregateUsageRows(
   return {
     generatedAt: options.now,
     timeZone: options.timeZone,
-    sessionCount: rows.length,
+    sessionCount,
     omittedSessions: options.omittedSessions ?? 0,
-    incompleteUsageSamples,
+    incompleteUsageSamples: totals.incompleteUsageSamples,
     summary: {
       totalTokens,
-      peakDailyTokens,
-      longestSessionMs: completedTurnCount === 0 ? null : longestSessionMs,
+      peakDailyTokens: validUsageSamples === 0 ? null : peakDailyTokens,
+      longestSessionMs: totals.completedTurnCount === 0 ? null : totals.longestSessionMs,
       currentStreakDays: currentStreak(humanDays, today),
       longestStreakDays: longestStreak(humanDays),
     },
     insights: {
       cacheHitRate,
       mostUsedModel: mostUsed(models),
-      mostUsedReasoningEffort: mostUsed(efforts),
+      mostUsedReasoningEffort: mostUsed(reasoningEfforts),
       uniqueSkills: skills.size,
       totalToolCalls: [...tools.values()].reduce((sum, count) => sum + count, 0),
       chatDays: humanDays.size,
     },
     activity,
-    hourly,
+    hourly: { date: today, tokens: totals.hourlyTokens },
     features,
   }
 }

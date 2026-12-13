@@ -24,6 +24,14 @@ interface StoredLog {
 
 const contexts: Context[] = []
 
+function durableRows(pool: MemoryMediaPool): Map<string, unknown> {
+  const medium = pool.media.get('missher_usage_statistics')
+  return new Map([
+    ...medium?.tables.get('sessions') ?? [],
+    ...Object.entries(medium?.global ?? {}),
+  ])
+}
+
 afterEach(async () => {
   vi.useRealTimers()
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
@@ -56,6 +64,7 @@ async function harness(
   pool = new MemoryMediaPool(),
   config: Config = { timeZone: 'UTC' },
   liveIds: ReadonlySet<string> = new Set(),
+  liveSessions: ReadonlyMap<string, Session> = new Map(),
 ) {
   const logs = new Map(initial.map(log => [String(log.header.id), log]))
   const persistence = {
@@ -69,6 +78,7 @@ async function harness(
     }))),
     open: vi.fn(async (id: SessionId, _access: 'read', options?: { signal?: AbortSignal }) => {
       const signal = options?.signal
+      signal?.throwIfAborted()
       const log = logs.get(String(id))
       if (log === undefined) throw new Error(`missing ${id}`)
       if (log.error !== undefined) throw log.error
@@ -103,7 +113,7 @@ async function harness(
   ctx.provide('storageDomain', facility)
   ctx.provide('sessionPersistence', persistence as never)
   ctx.provide('sessions', {
-    get: (id: SessionId) => liveIds.has(String(id)) ? ({ id } as Session) : undefined,
+    get: (id: SessionId) => liveSessions.get(String(id)) ?? (liveIds.has(String(id)) ? ({ id } as Session) : undefined),
   } as never)
   await ctx.plugin(UsageStatistics, config)
   const gateway = ctx.get('usageStatistics') as UsageStatistics
@@ -147,6 +157,23 @@ describe('UsageStatistics', () => {
     await gateway.snapshot()
     expect(persistence.list).toHaveBeenCalledTimes(2)
     expect(persistence.open).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes a cold refresh in one durable cache write and skips warm writes', async () => {
+    const { ctx, gateway } = await harness([
+      stored('one', 'r1', [userEvent(0, '2026-08-16T12:00:00.000Z')]),
+      stored('two', 'r1', [userEvent(0, '2026-08-17T12:00:00.000Z')]),
+      stored('three', 'r1', [userEvent(0, '2026-08-18T12:00:00.000Z')]),
+    ])
+    const writes = vi.fn()
+    ctx.on('domain/changed', change => {
+      if (change.domain === 'missher_usage_statistics' && change.operation === 'put') writes()
+    })
+
+    await expect(gateway.snapshot()).resolves.toMatchObject({ sessionCount: 3, omittedSessions: 0 })
+    expect(writes).toHaveBeenCalledTimes(1)
+    await gateway.snapshot()
+    expect(writes).toHaveBeenCalledTimes(1)
   })
 
   it('reuses the generation published during open and survives a gateway restart', async () => {
@@ -198,7 +225,7 @@ describe('UsageStatistics', () => {
     await gateway.snapshot()
 
     expect(persistence.open).toHaveBeenCalledTimes(1)
-    expect([...pool.media.get('missher_usage_statistics')?.tables.get('sessions')?.keys() ?? []]).toEqual([])
+    expect([...durableRows(pool).keys()]).toEqual([])
 
     active.events.push(userEvent(1, '2026-08-18T12:00:00.000Z'))
     ctx.emit('session/event', { id: active.header.id } as Session, active.events.at(-1) as SessionEvent)
@@ -210,6 +237,28 @@ describe('UsageStatistics', () => {
     liveIds.delete('active')
     logs.delete('active')
     expect((await gateway.snapshot()).sessionCount).toBe(0)
+  })
+
+  it('folds only newly appended live events after one stored inspection', async () => {
+    vi.setSystemTime(new Date('2026-08-18T12:00:00.000Z'))
+    const active = stored('live-delta', 'r1', [userEvent(0, '2026-08-17T12:00:00.000Z')])
+    const live = {
+      header: active.header, inheritedEventCount: 0, get seq() { return active.events.length },
+      id: active.header.id,
+    } as unknown as Session
+    const { ctx, gateway, persistence, pool } = await harness(
+      [active], new MemoryMediaPool(), { timeZone: 'UTC' }, new Set(), new Map([['live-delta', live]]),
+    )
+
+    expect((await gateway.snapshot()).sessionCount).toBe(1)
+    await gateway.snapshot()
+    const event = userEvent(1, '2026-08-18T12:00:00.000Z')
+    active.events.push(event)
+    ctx.emit('session/event', live, event)
+    const refreshed = await gateway.snapshot()
+    expect(refreshed.summary.currentStreakDays).toBe(2)
+    expect(persistence.open).toHaveBeenCalledTimes(1)
+    expect([...durableRows(pool).keys()]).toEqual([])
   })
 
   it('drops process-local state when a live Session is disposed', async () => {
@@ -228,7 +277,7 @@ describe('UsageStatistics', () => {
     await gateway.snapshot()
 
     expect(persistence.open).toHaveBeenCalledTimes(2)
-    expect([...pool.media.get('missher_usage_statistics')?.tables.get('sessions')?.keys() ?? []]).toEqual(['disposed'])
+    expect([...durableRows(pool).keys()]).toEqual(['disposed'])
   })
 
   it('keeps a Session that becomes live during inspection out of durable cache', async () => {
@@ -247,7 +296,7 @@ describe('UsageStatistics', () => {
     await gateway.snapshot()
 
     expect(persistence.open).toHaveBeenCalledTimes(1)
-    expect([...pool.media.get('missher_usage_statistics')?.tables.get('sessions')?.keys() ?? []]).toEqual([])
+    expect([...durableRows(pool).keys()]).toEqual([])
   })
 
   it('does not cache an inspection raced by a newer Session event', async () => {
@@ -259,11 +308,11 @@ describe('UsageStatistics', () => {
     }
 
     await fixture.gateway.snapshot()
-    expect([...fixture.pool.media.get('missher_usage_statistics')?.tables.get('sessions')?.keys() ?? []]).toEqual([])
+    expect([...durableRows(fixture.pool).keys()]).toEqual([])
 
     await fixture.gateway.snapshot()
     expect(fixture.persistence.open).toHaveBeenCalledTimes(2)
-    expect([...fixture.pool.media.get('missher_usage_statistics')?.tables.get('sessions')?.keys() ?? []]).toEqual(['racing'])
+    expect([...durableRows(fixture.pool).keys()]).toEqual(['racing'])
   })
 
   it('rebuilds changed rows and removes cache rows for deleted sessions', async () => {
@@ -285,8 +334,7 @@ describe('UsageStatistics', () => {
     expect(snapshot.sessionCount).toBe(1)
     expect(snapshot.summary.currentStreakDays).toBe(2)
     expect(persistence.open).toHaveBeenCalledTimes(3)
-    const storedRows = pool.media.get('missher_usage_statistics')?.tables.get('sessions')
-    expect([...storedRows?.keys() ?? []]).toEqual(['one'])
+    expect([...durableRows(pool).keys()]).toEqual(['one'])
   })
 
   it('omits a failed session while keeping successful history available', async () => {
@@ -326,6 +374,30 @@ describe('UsageStatistics', () => {
     expect(persistence.list).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps reading later sessions when two opens wait for the same deadline', async () => {
+    vi.useFakeTimers()
+    const slowA = stored('slow-a', 'r1', [])
+    const slowB = stored('slow-b', 'r1', [])
+    slowA.waitForAbort = true
+    slowB.waitForAbort = true
+    const { gateway, persistence } = await harness([
+      slowA,
+      slowB,
+      stored('ready-a', 'r1', []),
+      stored('ready-b', 'r1', []),
+    ], new MemoryMediaPool(), { timeZone: 'UTC', refreshTimeoutMs: 25 })
+
+    const first = gateway.snapshot()
+    await vi.advanceTimersByTimeAsync(25)
+    await expect(first).resolves.toMatchObject({ sessionCount: 2, omittedSessions: 2 })
+
+    slowA.waitForAbort = false
+    slowB.waitForAbort = false
+    persistence.open.mockClear()
+    await expect(gateway.snapshot()).resolves.toMatchObject({ sessionCount: 4, omittedSessions: 0 })
+    expect(persistence.open.mock.calls.map(([id]) => id)).toEqual(['slow-a', 'slow-b'])
+  })
+
   it.each([9, 10.5, 60_001])('rejects an unsafe refresh timeout of %s milliseconds', async (refreshTimeoutMs) => {
     await expect(harness([], new MemoryMediaPool(), { timeZone: 'UTC', refreshTimeoutMs }))
       .rejects.toThrow('usage insights: refreshTimeoutMs is out of range')
@@ -347,8 +419,10 @@ describe('UsageStatistics', () => {
 
     expect(snapshot.sessionCount).toBe(1)
     expect(persistence.open).toHaveBeenCalledTimes(1)
-    const rebuilt = pool.media.get('missher_usage_statistics')?.tables.get('sessions')?.get('one')
+    const rebuilt = durableRows(pool).get('one')
+    expect(rebuilt).toMatchObject({ schemaVersion: 5 })
     expect(rebuilt).not.toHaveProperty('secretPrompt')
+    expect(pool.media.get('missher_usage_statistics')?.tables.get('sessions')?.has('one')).toBe(false)
   })
 
   it('uses the system zone by default and clears a rejected refresh for retry', async () => {
@@ -362,23 +436,42 @@ describe('UsageStatistics', () => {
     await expect(harness([], new MemoryMediaPool(), { timeZone: 'Not/A-Time-Zone' })).rejects.toThrow()
   })
 
-  it('keeps snapshots available when cache writes and stale deletes fail', async () => {
+  it('keeps snapshots available and rereads after an uncommitted batch', async () => {
     const firstLog = stored('one', 'r1', [userEvent(0, '2026-08-17T12:00:00.000Z')])
     const fixture = await harness([firstLog])
-    const table = (fixture.gateway as unknown as {
-      table: { put: (id: SessionId, value: unknown) => Promise<void>; delete: (id: SessionId) => Promise<void> }
-    }).table
-    const put = vi.spyOn(table, 'put').mockRejectedValueOnce(new Error('cache unavailable'))
-
+    fixture.pool.failNextWrites = 1
     expect((await fixture.gateway.snapshot()).sessionCount).toBe(1)
-    expect(put).toHaveBeenCalled()
+    expect(durableRows(fixture.pool).size).toBe(0)
 
-    put.mockRestore()
     await fixture.gateway.snapshot()
-    fixture.logs.delete('one')
-    const remove = vi.spyOn(table, 'delete').mockRejectedValueOnce(new Error('delete unavailable'))
+    expect(fixture.persistence.open).toHaveBeenCalledTimes(2)
+    expect([...durableRows(fixture.pool).keys()]).toEqual(['one'])
 
-    expect((await fixture.gateway.snapshot()).sessionCount).toBe(0)
-    expect(remove).toHaveBeenCalledWith('one')
+    firstLog.revision = 'r2'
+    fixture.pool.failNextWrites = 1
+    expect((await fixture.gateway.snapshot()).sessionCount).toBe(1)
+    expect(durableRows(fixture.pool).get('one')).toMatchObject({ revision: 'r1' })
+    await fixture.gateway.snapshot()
+    expect(durableRows(fixture.pool).get('one')).toMatchObject({ revision: 'r2' })
+  })
+
+  it('retries legacy cleanup after the replacement batch has committed', async () => {
+    const pool = new MemoryMediaPool()
+    const legacyRows = new Map([['one', { schemaVersion: 4 }]])
+    pool.media.set('missher_usage_statistics', { global: null, tables: new Map([['sessions', legacyRows]]) })
+    const { ctx, gateway, persistence } = await harness([stored('one', 'r1', [])], pool)
+    const unlisten = ctx.on('domain/changed', change => {
+      if (change.domain === 'missher_usage_statistics' && change.table === '' && change.operation === 'put') {
+        pool.failNextWrites = 1
+      }
+    })
+    expect((await gateway.snapshot()).sessionCount).toBe(1)
+    expect(legacyRows.has('one')).toBe(true)
+    unlisten()
+
+    expect((await gateway.snapshot()).sessionCount).toBe(1)
+    expect(persistence.open).toHaveBeenCalledTimes(1)
+    expect(legacyRows.has('one')).toBe(false)
+    expect(durableRows(pool).get('one')).toMatchObject({ schemaVersion: 5, revision: 'r1' })
   })
 })

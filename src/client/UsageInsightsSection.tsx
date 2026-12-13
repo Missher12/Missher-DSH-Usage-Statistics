@@ -254,25 +254,33 @@ export function UsageInsightsSection({ load, locale, t }: UsageInsightsSectionPr
 
   useEffect(() => {
     let current = true
+    let timeout: number | undefined
     const fail = (): void => {
+      if (!current) return
       setState(previous => previous.status === 'ready'
         ? { ...previous, refreshing: false, stale: true }
         : { status: 'error' })
     }
-    const timeout = window.setTimeout(fail, LOAD_TIMEOUT_MS)
-    void Promise.resolve().then(() => load()).then(
-      (snapshot) => {
+    const readBatches = async (): Promise<void> => {
+      let previousOmissions = Infinity
+      while (current) {
+        timeout = window.setTimeout(fail, LOAD_TIMEOUT_MS)
+        let snapshot: UsageInsightsSnapshot
+        try {
+          snapshot = await load()
+        } finally {
+          window.clearTimeout(timeout)
+        }
         if (!current) return
-        window.clearTimeout(timeout)
-        writeUsageSnapshot(snapshot)
-        setState({ status: 'ready', snapshot, refreshing: false, stale: false })
-      },
-      () => {
-        if (!current) return
-        window.clearTimeout(timeout)
-        fail()
-      },
-    )
+        const omitted = snapshot.omittedSessions
+        const refreshing = Number.isSafeInteger(omitted) && omitted > 0 && omitted < previousOmissions
+        if (omitted === 0) writeUsageSnapshot(snapshot)
+        setState({ status: 'ready', snapshot, refreshing, stale: false })
+        if (!refreshing) return
+        previousOmissions = omitted
+      }
+    }
+    void Promise.resolve().then(readBatches).catch(fail)
     return () => {
       current = false
       window.clearTimeout(timeout)
@@ -331,10 +339,12 @@ export function UsageInsightsSection({ load, locale, t }: UsageInsightsSectionPr
       ) : null}
       {snapshot.omittedSessions > 0 || snapshot.incompleteUsageSamples > 0 ? (
         <p className={css.partial} role="status">
-          {partialText(t('partial'), snapshot.omittedSessions, snapshot.incompleteUsageSamples)}
+          {state.refreshing && snapshot.omittedSessions > 0
+            ? t('continuing')
+            : partialText(t('partial'), snapshot.omittedSessions, snapshot.incompleteUsageSamples)}
         </p>
       ) : null}
-      {snapshot.sessionCount === 0 ? <p className={css.empty}>{t('empty')}</p> : null}
+      {snapshot.sessionCount === 0 && snapshot.omittedSessions === 0 ? <p className={css.empty}>{t('empty')}</p> : null}
       <div className={css.activityHeader}>
         <div className={css.activityTitle}><h3>{t('tokenActivity')}</h3><ParticleColorPicker color={particleColor} t={t} /></div>
         <div className={css.tabs} role="tablist" aria-label={t('tokenActivity')}>

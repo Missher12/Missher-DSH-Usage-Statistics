@@ -1,6 +1,7 @@
 import {build} from 'esbuild'
 import {transform} from 'lightningcss'
-import {readFile, mkdir, writeFile} from 'node:fs/promises'
+import {execFileSync} from 'node:child_process'
+import {chmod, copyFile, readFile, mkdir, writeFile} from 'node:fs/promises'
 import {resolve, dirname, relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
@@ -22,6 +23,14 @@ const css = {
   },
 }
 await mkdir(resolve(root, 'lib'), {recursive: true})
+const rust = resolve(root, 'rust')
+execFileSync('cargo', ['build', '--release', '--locked', '--target', 'wasm32-unknown-unknown', '--target-dir', resolve(rust, 'target')], {
+  cwd: rust,
+  stdio: 'inherit',
+})
+const wasm = resolve(root, 'lib/usage-aggregate.wasm')
+await copyFile(resolve(rust, 'target/wasm32-unknown-unknown/release/usage_aggregate.wasm'), wasm)
+await chmod(wasm, 0o644)
 const common = {absWorkingDir: root, bundle: true, target: 'es2022', minifyWhitespace: true, logLevel: 'info'}
 await build({...common, entryPoints: ['src/index.ts', 'src/typert.ts'], outdir: 'lib', platform: 'node', format: 'esm', packages: 'external'})
 const result = await build({...common, entryPoints: ['src/client/index.ts'], outfile: 'lib/client.js', platform: 'browser', format: 'cjs', jsx: 'automatic', external, plugins: [css],

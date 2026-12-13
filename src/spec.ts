@@ -12,5 +12,8 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 export const usageInsightsDomainSpec = defineDomain({
   name: 'missher_usage_statistics',
   version: 1,
+  // The Host commits the changed session rows together in its global slot.
+  // Individual row validation stays in the service so a bad entry can be rebuilt.
+  global: { schema: z.unknown().refine(value => value !== null), initial: {} },
   tables: { sessions: domainTable<SessionId, unknown>(z.unknown()) },
 })

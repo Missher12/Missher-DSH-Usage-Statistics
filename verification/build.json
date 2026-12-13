@@ -1,8 +1,38 @@
 {
-  "version": "0.2.1-local.3",
+  "version": "1.0.4",
   "externalImports": [
     {
       "path": "react",
+      "kind": "require-call",
+      "external": true
+    },
+    {
+      "path": "react",
+      "kind": "require-call",
+      "external": true
+    },
+    {
+      "path": "@deepseek-ai/dsh-client-ui-primitives",
+      "kind": "require-call",
+      "external": true
+    },
+    {
+      "path": "react/jsx-runtime",
+      "kind": "require-call",
+      "external": true
+    },
+    {
+      "path": "react",
+      "kind": "require-call",
+      "external": true
+    },
+    {
+      "path": "@deepseek-ai/dsh-client-ui-primitives",
+      "kind": "require-call",
+      "external": true
+    },
+    {
+      "path": "react/jsx-runtime",
       "kind": "require-call",
       "external": true
     },

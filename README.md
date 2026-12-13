@@ -2,7 +2,7 @@
 
 ![Usage Statistics · 用量统计（品牌插画）](docs/images/cover-v2.png)
 
-当前源码 **1.0.2** · [已发布版本与安装包](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases)
+当前源码 **1.0.4** · [已发布版本与安装包](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases)
 [English](README.en.md) · [下载成品](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases) · [桌面端](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
 
 汇总本地会话的 Token 用量、每日与小时活动，以及模型、工具和技能使用情况。
@@ -86,22 +86,29 @@ DSH peer 保留 `*`，不会仅凭版本号拒绝宿主；这不代表所有版�
 
 Host 经宿主持久化服务读取记录，只写本插件的 `missher_usage_statistics` 派生缓存（域 1、行 5）。1.0.2 重新统计旧缓存，将新版宿主记录的嵌套工具调用纳入排行。浏览器保存统计快照和颜色偏好。它不直接扫描私有日志格式，不修改原始会话，不修复或迁移历史日志。不可读记录会显示为省略。
 
-插件不注册模型工具、不注入提示词、不调用模型，也不向外部上传统计。它没有跨设备同步、费用预测或当前会话上下文管理功能。大量历史记录首次统计可能较慢；默认刷新预算为 12 秒。高级配置 `timeZone` 可指定 IANA 时区，`refreshTimeoutMs` 范围为 10–60000 毫秒。
+插件不注册模型工具、不注入提示词、不调用模型，也不向外部上传统计。它没有跨设备同步、费用预测或当前会话上下文管理功能。大量历史记录首次统计可能较慢，读取会话的默认时限为 12 秒。高级配置 `timeZone` 可指定 IANA 时区，`refreshTimeoutMs` 范围为 10–60000 毫秒。
 
 ## 开发
 
-普通安装直接使用成品 `.tgz`。源码开发使用 Node.js 和 pnpm 11.7.0，以及一个已构建的 DSH 0.2.0-rc.2 SDK：
+普通安装直接使用成品 `.tgz`。源码开发使用 Node.js、pnpm 11.7.0、已构建的 DSH 0.2.0-rc.2 SDK，以及带 `wasm32-unknown-unknown` 目标的稳定版 Rust。
 
 ```sh
 node scripts/link-harness.mjs /absolute/path/to/built-harness
+rustup target add wasm32-unknown-unknown
 pnpm install --frozen-lockfile
 pnpm typecheck
-pnpm test --maxWorkers=1
 pnpm build
+pnpm test --maxWorkers=1
 pnpm pack:bundle
 ```
 
 SDK 链接 `harness-sdk`、开发依赖和本机路径均不进入成品包。验证正在使用的源码时应在独立副本中运行，避免重建日常链接的 `lib`。
+
+构建会把 Rust 聚合器编译成 `lib/usage-aggregate.wasm`。DSH 安装和运行成品包无需 Rust 工具链。会话和缓存仍由现有宿主接口处理，Rust 接收统计所需的数值。运行时无法使用 WASM 时，统计服务会记一条日志并沿用 TypeScript 聚合。
+
+一次刷新新增或重算的派生缓存由宿主批量写入。未变更的旧缓存行可直接复用，回到旧版本时可从会话重建新增的派生缓存。
+
+宿主每批最多并行检查三条需要读取的会话。打开页面和手动刷新时，首批有遗漏会自动补读。之后只在遗漏数继续下降时续读，统计齐全或遗漏数停止下降时结束。持续无法读取的会话会在页面上标明，完整快照才会保存供下次打开复用。历史 Token 记录的缺失单独提示。
 
 `scripts/verify-profile.mjs` 是**仅固定开发 SDK**的历史隔离安装入口：它要求验收运行时与开发 SDK 同版本（`DSH_SOURCE_DIR=/absolute/path/to/built-harness`），只创建自己的测试 profile。0.2.2 的宽版本（rc.2 / alpha.2 / 官方 alpha.5）三宿主独立验收在审查者的私有证据目录内运行，不随本仓库公开发布，因此这里不提供对应的公开命令。
 
@@ -109,6 +116,6 @@ SDK 链接 `harness-sdk`、开发依赖和本机路径均不进入成品包。�
 
 MIT 许可。使用统计的初始实现从 Desktop 0.5.10 / Harness 0.1.5-rc.2 拆出，提取修订为 `ca0085cabd778685b83c79ff40e49d637014b28f`。后续适配、小时活动与配色由本插件维护。原文件与校验值见 [provenance.json](provenance.json)。
 
-保留 [本项目 MIT](LICENSE)、[DeepSeek 上游 MIT](licenses/deepseek-harness-MIT.txt) 和 [Zod MIT](licenses/zod-MIT.txt)；浏览器入口包含 Zod 4.4.3。Cordis、Schemastery 与 DSH 服务由宿主依赖提供。
+保留本项目、DeepSeek 上游、Zod 和 Rust 标准库的许可声明。浏览器入口包含 Zod 4.4.3，Cordis、Schemastery 与 DSH 服务由宿主依赖提供。[本项目 MIT](LICENSE) · [DeepSeek 上游 MIT](licenses/deepseek-harness-MIT.txt) · [Zod MIT](licenses/zod-MIT.txt) · [Rust 标准库许可](licenses/rust-standard-library.html)
 
 问题反馈请附宿主/插件版本、平台、复现步骤和脱敏错误：[Issues](https://github.com/Missher12/Missher-DSH-Usage-Statistics/issues)。请勿附带密钥或真实会话内容。

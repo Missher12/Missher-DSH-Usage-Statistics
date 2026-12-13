@@ -5,3 +5,4 @@ dist/
 output/
 
 harness-sdk
+rust/target/

@@ -98,20 +98,27 @@ Only readable sessions in the current Harness data directory are included. This 
 
 The Host reads through the session persistence service and writes only the plugin's rebuildable `missher_usage_statistics` cache (domain 1, row format 5). Version 1.0.2 rebuilds older rows to include nested tool calls recorded by newer hosts. The browser stores a snapshot and color preference. The plugin does not scan private log formats directly, edit original sessions, or repair/migrate historical logs. Unreadable records are reported as omitted.
 
-It registers no model tools, adds no prompts, calls no model and uploads no statistics. It does not provide cross-device sync, cost forecasts or current-session context management. Large histories may take longer to scan; the default refresh budget is 12 seconds. Advanced options are `timeZone` (an IANA time zone) and `refreshTimeoutMs` (10–60000 milliseconds).
+It registers no model tools, adds no prompts, calls no model and uploads no statistics. It does not provide cross-device sync, cost forecasts or current-session context management. Large histories may take longer to scan. The default session read deadline is 12 seconds. Advanced options are `timeZone` (an IANA time zone) and `refreshTimeoutMs` (10–60000 milliseconds).
 
 ## Development
 
-End users install the built archive. Source development requires Node.js, pnpm 11.7.0 and a built DSH 0.2.0-rc.2 SDK:
+End users install the built archive. Source development requires Node.js, pnpm 11.7.0, a built DSH 0.2.0-rc.2 SDK, and stable Rust with the `wasm32-unknown-unknown` target.
 
 ```sh
 node scripts/link-harness.mjs /absolute/path/to/built-harness
+rustup target add wasm32-unknown-unknown
 pnpm install --frozen-lockfile
 pnpm typecheck
-pnpm test --maxWorkers=1
 pnpm build
+pnpm test --maxWorkers=1
 pnpm pack:bundle
 ```
+
+The build compiles the Rust usage reducer into `lib/usage-aggregate.wasm`. Installing and running the archive requires no Rust toolchain. The host still handles sessions and cached rows. If WebAssembly is unavailable, the service logs the failure once and uses the TypeScript reducer. [Rust standard library notices](licenses/rust-standard-library.html)
+
+The host commits new and recomputed cache rows together per refresh. Unchanged legacy rows remain readable. After a rollback, the old version can rebuild new cache rows from sessions.
+
+The host can inspect up to three sessions at a time. Opening the page or refreshing manually starts another batch when the first batch leaves sessions unread. Further batches run while the number of unread sessions keeps falling. The page reports any remaining omissions and saves only complete snapshots for the next visit. Missing historical token records are reported separately.
 
 The `harness-sdk` link, development dependencies and local paths are excluded from the distribution. Use an isolated copy if the working checkout is linked to a running application. `scripts/verify-profile.mjs` is the **legacy isolated-install entry point for the fixed development SDK only**: it requires the acceptance runtime to match the development SDK version (`DSH_SOURCE_DIR=/absolute/path/to/built-harness`) and creates its own acceptance profile. The 0.2.2 wide-version acceptance across rc.2, alpha.2 and the official alpha.5 runtime ran inside the reviewer's private evidence directory and is not shipped with this repository, so no public command is offered for it.
 

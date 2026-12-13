@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateUsageRows } from '../../src/aggregate.ts'
+import { aggregateUsageRows as aggregateInTypeScript } from '../../src/aggregate.ts'
+import { loadRustUsageAggregator } from '../../src/rust-aggregate.ts'
 import type { SessionUsageRow } from '../../src/types.ts'
 
 const row = (overrides: Partial<SessionUsageRow> = {}): SessionUsageRow => ({
@@ -22,7 +23,10 @@ const row = (overrides: Partial<SessionUsageRow> = {}): SessionUsageRow => ({
   ...overrides,
 })
 
-describe('aggregateUsageRows', () => {
+describe.each([
+  ['TypeScript', aggregateInTypeScript],
+  ['Rust / WASM', loadRustUsageAggregator()],
+] as const)('usage aggregation in %s', (_engine, aggregateUsageRows) => {
   it('aggregates all-time metrics, calendar streaks, insights, and top features', () => {
     const snapshot = aggregateUsageRows([
       row({
@@ -147,10 +151,6 @@ describe('aggregateUsageRows', () => {
       { kind: 'tool', name: 'zeta', count: 1 },
     ])
   })
-})
-
-
-describe('today hourly snapshot', () => {
   it('merges sessions into exactly 24 hours of today in the configured zone, without older days', () => {
     const rows = [row({ hourly: [
       { date: '2026-10-02', hour: 23, tokens: 999 },
@@ -166,5 +166,63 @@ describe('today hourly snapshot', () => {
     const next = aggregateUsageRows(rows, { now: Date.parse('2026-10-03T16:00:00Z'), timeZone: 'Asia/Shanghai' })
     expect(next.hourly.date).toBe('2026-10-04')
     expect(next.hourly.tokens).toEqual(Array(24).fill(0))
+  })
+
+  it('keeps every count across batch boundaries and starts the next snapshot empty', () => {
+    const date = '2026-11-01'
+    const options = { now: Date.parse('2026-11-01T09:55:00Z'), timeZone: 'America/Los_Angeles' }
+    const rows = Array.from({ length: 900 }, (_, index) => row({
+      sessionId: `batch-${index}`,
+      hourly: [
+        { date, hour: 1, tokens: 400 },
+        { date: '2026-10-31', hour: 23, tokens: 500 },
+        { date, hour: 1, tokens: 100 },
+      ],
+      daily: [
+        { date, humanMessages: 1, tokens: 500, toolCalls: 2 },
+        { date: '2026-10-31', humanMessages: 0, tokens: 500, toolCalls: 0 },
+      ],
+      incompleteUsageSamples: 1,
+      models: { ['é']: 1, ['e\u0301']: 1 },
+      reasoningEfforts: { max: 1 },
+      skills: { ['constructor']: 1 },
+      tools: { ['constructor']: 1, ['__proto__']: 1 },
+    }))
+
+    const snapshot = aggregateUsageRows(rows, options)
+    expect(snapshot.summary.totalTokens).toBe(900_000)
+    expect(snapshot.summary.peakDailyTokens).toBe(450_000)
+    expect(snapshot.hourly.tokens[1]).toBe(450_000)
+    expect(snapshot.insights).toEqual({
+      cacheHitRate: 300 / 800,
+      mostUsedModel: 'é',
+      mostUsedReasoningEffort: 'max',
+      uniqueSkills: 1,
+      totalToolCalls: 1_800,
+      chatDays: 1,
+    })
+    expect(snapshot.features).toEqual([
+      { kind: 'skill', name: 'constructor', count: 900 },
+      ...['__proto__', 'constructor'].sort((a, b) => a.localeCompare(b))
+        .map(name => ({ kind: 'tool', name, count: 900 })),
+    ])
+    expect(snapshot.incompleteUsageSamples).toBe(900)
+    expect(aggregateUsageRows([], options).summary.totalTokens).toBeNull()
+    expect(aggregateUsageRows([], options).hourly.tokens).toEqual(Array(24).fill(0))
+  })
+
+  it('preserves the accumulation order when a total exceeds the safe integer range', () => {
+    const date = '2026-08-18'
+    const rows = [Number.MAX_SAFE_INTEGER, 1, 1].map(uncachedInput => row({
+      tokens: { uncachedInput, output: 0, cacheRead: 0, cacheWrite: 0 },
+      totalTokens: uncachedInput,
+      daily: [{ date, humanMessages: 0, tokens: uncachedInput, toolCalls: 0 }],
+      hourly: [{ date, hour: 4, tokens: uncachedInput }],
+    }))
+    const snapshot = aggregateUsageRows(rows, { now: Date.parse(date + 'T04:00:00Z'), timeZone: 'UTC' })
+    const rounded = Number.MAX_SAFE_INTEGER + 1
+    expect(snapshot.summary.totalTokens).toBe(rounded)
+    expect(snapshot.summary.peakDailyTokens).toBe(rounded)
+    expect(snapshot.hourly.tokens[4]).toBe(rounded)
   })
 })
