@@ -71,25 +71,26 @@ function partialText(
 }
 
 /** Shared page heading kept stable across loading, ready, and error states. */
-function PageHeader({ title }: { title: string; intro: string }): ReactNode {
+function PageHeader({ title, children }: { title: string; children?: ReactNode }): ReactNode {
   return (
     <header className={css.pageHeader}>
       <h2 className={css.pageTitle}>{title}</h2>
+      {children}
     </header>
   )
 }
 
 /** Geometry-first placeholder used before the first local snapshot is available. */
-function UsageSkeleton({ label, intro }: { label: string; intro: string }): ReactNode {
+function UsageSkeleton({ label }: { label: string }): ReactNode {
   return (
     <section
-      className={`${css.section} ${css.skeleton}`}
+      className={css.section}
       data-usage-skeleton
       aria-label={label}
       aria-busy="true"
     >
-      <PageHeader title={label} intro={intro} />
-      <div className={`${css.summary} ${css.skeletonSummary}`} aria-hidden="true">
+      <PageHeader title={label} />
+      <div className={css.summary} aria-hidden="true">
         {Array.from({ length: 5 }, (_, index) => (
           <div className={`${css.metric} ${css.skeletonMetric}`} data-usage-skeleton-metric key={index}>
             <span className={css.skeletonBlock} />
@@ -113,7 +114,6 @@ function UsageSkeleton({ label, intro }: { label: string; intro: string }): Reac
                 <i
                   data-usage-skeleton-day
                   key={index}
-                  style={{ '--usage-skeleton-index': index } as CSSProperties}
                 />
               ))}
             </div>
@@ -124,6 +124,10 @@ function UsageSkeleton({ label, intro }: { label: string; intro: string }): Reac
             ))}
           </div>
         </div>
+      </div>
+      <div className={css.hourly} aria-hidden="true">
+        <span className={`${css.skeletonBlock} ${css.skeletonHeading}`} />
+        <div className={`${css.hourlyBars} ${css.skeletonBlock}`} />
       </div>
       <div className={`${css.detailsGrid} ${css.skeletonDetails}`} aria-hidden="true">
         <div data-usage-skeleton-detail>
@@ -147,14 +151,18 @@ function Summary({ snapshot, locale, t }: {
     [snapshot.summary.totalTokens === null ? '—' : formatCompactNumber(snapshot.summary.totalTokens, locale), t('totalTokens')],
     [snapshot.summary.peakDailyTokens === null ? '—' : formatCompactNumber(snapshot.summary.peakDailyTokens, locale), t('peakTokens')],
     [snapshot.summary.longestSessionMs === null ? '—' : formatDuration(snapshot.summary.longestSessionMs, locale), t('longestSession')],
-    [String(snapshot.summary.currentStreakDays), t('currentStreak')],
-    [String(snapshot.summary.longestStreakDays), t('longestStreak')],
+    [String(snapshot.summary.currentStreakDays) + t('dayUnit'), t('currentStreak')],
+    [String(snapshot.summary.longestStreakDays) + t('dayUnit'), t('longestStreak')],
   ]
   return (
     <dl className={css.summary}>
       {metrics.map(([value, label]) => (
         <div className={css.metric} key={label}>
-          <dd>{value}</dd>
+          <dd title={value}>
+            {value.split(/(\p{L}+)/gu).map((part, index) => index % 2
+              ? <em key={index}>{part}</em>
+              : part)}
+          </dd>
           <dt>{label}</dt>
         </div>
       ))}
@@ -233,6 +241,14 @@ function ActivityChart({ snapshot, mode, locale, t }: {
       <div className={css.months} aria-hidden="true">
         {monthStarts.slice(-12).map(day => <span key={day.date}>{monthLabel(day.date, locale)}</span>)}
       </div>
+      <div className={css.chartMeta} aria-hidden="true">
+        <span>{summary}</span>
+        <span className={css.legend}>
+          {t('low')}
+          {[0, 1, 2, 3, 4, 5].map(level => <i key={level} data-shade={level} />)}
+          {t('high')}
+        </span>
+      </div>
     </div>
   )
 }
@@ -306,11 +322,11 @@ export function UsageInsightsSection({ load, locale, t }: UsageInsightsSectionPr
     tabRefs.current[next]?.focus()
   }
 
-  if (state.status === 'loading') return <UsageSkeleton label={t('section')} intro={t('sectionIntro')} />
+  if (state.status === 'loading') return <UsageSkeleton label={t('section')} />
   if (state.status === 'error') {
     return (
       <section className={css.section} aria-label={t('section')}>
-        <PageHeader title={t('section')} intro={t('sectionIntro')} />
+        <PageHeader title={t('section')} />
         <div className={css.failure}>
           <p role="alert">{t('error')}</p>
           <button type="button" onClick={retry}>{t('retry')}</button>
@@ -328,8 +344,12 @@ export function UsageInsightsSection({ load, locale, t }: UsageInsightsSectionPr
     [t('chatDays'), formatCompactNumber(snapshot.insights.chatDays, locale)],
   ]
   return (
-    <section className={css.section} aria-label={t('section')} aria-busy={state.refreshing}>
-      <PageHeader title={t('section')} intro={t('sectionIntro')} />
+    <section className={css.section} aria-label={t('section')} aria-busy={state.refreshing}
+      lang={locale} style={{ '--usage-particle-color': particleColor || 'var(--dsw-alias-state-business-primary)' } as CSSProperties}>
+      <PageHeader title={t('section')}>
+        <button className={css.refresh} type="button" aria-label={t('refresh')} title={t('refresh')}
+          onClick={retry} disabled={state.refreshing}>{t('refreshShort')}</button>
+      </PageHeader>
       <Summary snapshot={snapshot} locale={locale} t={t} />
       {state.stale ? (
         <div className={css.refreshNotice} data-usage-refresh-stale role="status">
@@ -347,7 +367,8 @@ export function UsageInsightsSection({ load, locale, t }: UsageInsightsSectionPr
       {snapshot.sessionCount === 0 && snapshot.omittedSessions === 0 ? <p className={css.empty}>{t('empty')}</p> : null}
       <div className={css.activityHeader}>
         <div className={css.activityTitle}><h3>{t('tokenActivity')}</h3><ParticleColorPicker color={particleColor} t={t} /></div>
-        <div className={css.tabs} role="tablist" aria-label={t('tokenActivity')}>
+        <div className={css.tabs} role="tablist" aria-label={t('tokenActivity')}
+          style={{ '--usage-active-index': modes.indexOf(mode) } as CSSProperties}>
           {modes.map((item, index) => (
             <button
               key={item}
@@ -369,9 +390,7 @@ export function UsageInsightsSection({ load, locale, t }: UsageInsightsSectionPr
       <div className={css.chartPanel} style={{ '--usage-particle-color': particleColor || 'var(--dsw-alias-state-business-primary)' } as CSSProperties} id={`${panelId}-panel`} role="tabpanel" aria-labelledby={`${panelId}-${mode}-tab`}>
         <ActivityChart snapshot={snapshot} mode={mode} locale={locale} t={t} />
       </div>
-      <div style={{ '--usage-particle-color': particleColor || 'var(--dsw-alias-state-business-primary)' } as CSSProperties}>
-        <HourlyActivity key={snapshot.hourly.date} snapshot={snapshot} locale={locale} t={t} refresh={retry} refreshing={state.refreshing} />
-      </div>
+      <HourlyActivity key={snapshot.hourly.date} snapshot={snapshot} locale={locale} t={t} />
       <div className={css.detailsGrid}>
         <div>
           <h3>{t('activityInsights')}</h3>
@@ -394,7 +413,10 @@ export function UsageInsightsSection({ load, locale, t }: UsageInsightsSectionPr
                     {t(feature.kind === 'skill' ? 'skillBadge' : 'toolBadge')}
                   </span>
                   <strong title={feature.name}>{feature.name}</strong>
-                  <span>{formatCompactNumber(feature.count, locale)} {t('runs')}</span>
+                  <span className={css.count}>{formatCompactNumber(feature.count, locale)} {t('runs')}</span>
+                  <span aria-hidden="true" className={css.rankTrack}>
+                    <i style={{ width: `${feature.count / Math.max(1, snapshot.features[0]!.count) * 100}%` }} />
+                  </span>
                 </li>
               ))}
             </ol>

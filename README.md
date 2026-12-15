@@ -1,15 +1,18 @@
 # DeepSeek Harness 使用统计
 
+**已支持最新版 DSH（0.3.0-rc.2）**。截至 2026 年 12 月 15 日，该宿主版本为[官方预发布版](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2)。
+
+使用统计 1.0.5 在 Intel Mac 上通过了官方 DSH 隔离 Web 宿主测试。用合成会话核对了首次打开、刷新、53 周热力图、24 小时分布、配色和键盘操作，覆盖浅色、深色和窄窗口。未验证其他平台或桌面客户端的完整交互。
+
 ![Usage Statistics · 用量统计（品牌插画）](docs/images/cover-v2.png)
 
-当前源码 **1.0.4** · [已发布版本与安装包](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases)
-[English](README.en.md) · [下载成品](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases) · [桌面端](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
+使用统计 **1.0.5** · [下载安装包与校验文件](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5) · [English](README.en.md) · [桌面端](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
 
 汇总本地会话的 Token 用量、每日与小时活动，以及模型、工具和技能使用情况。
 
 独立、可卸载的 Harness Bundle，包名 `@missher/dsh-usage-statistics`。安装并启用后打开 **设置 → 使用统计**，查看已有记录不需要 API Key。**0.2.2 阶段**已在三个真实宿主上完成安装、Loader 与安装生命周期验收（真实 Web 界面验收只在纯官方 0.2.1-alpha.5 上完成）。成品与校验值请从 Releases 获取。
 
-## 兼容范围（0.2.2）
+## 历史兼容记录（0.2.2）
 
 peer 声明：
 
@@ -34,7 +37,7 @@ peer 声明：
 - **服务存在但缺少成员**（例如 `storageDomain.open` 不存在、`sessionPersistence` 少了 `stat`）：插件在初始化时报出确切缺失成员，服务保持不可用。
 - **只有可选能力缺失**（实时会话索引 `sessions` 不存在）：用量统计照常完整，缓存与数据口径不变。
 
-## 截图
+## 历史截图（0.2.2）
 
 ![浅色主界面：累计用量、53×7 颗粒图与设置区块](docs/images/usage-0.2.2-light.png)
 
@@ -51,7 +54,7 @@ peer 声明：
 - 累计 Token、峰值每日 Token、最长会话有效耗时、当前与最长连续聊天天数。
 - 最近 53 周的 53×7 颗粒图，支持每日、每周、累计视图与精确用量提示。
 - 今天 0–23 点的小时柱状图，无外框；悬停查看时段和准确 Token 数，方向键切换小时，支持手动刷新。
-- 颗粒与小时图共用颜色偏好：跟随主题、五种预设或自定义颜色。
+- 点「Token 活动」旁的「配色」，可跟随主题、选择五种预设或自定义颜色。热力图与小时图共用这项偏好。
 - 缓存命中率、常用模型与推理强度、工具/技能调用排行；读不到的会话或缺少的用量明确提示。
 - 中文与英文，宿主浅色/深色主题，上次统计快照与失败重试。
 
@@ -61,7 +64,7 @@ peer 声明：
 
 **0.2.2 已实测**：同一份 tgz 在 Missher 配套 rc.2、Missher 配套 alpha.2 与纯官方 npm runtime 0.2.1-alpha.5 上分别进程隔离安装、启动、读取快照、从 v3 派生缓存重建 v4、重启、卸载并重装；原始会话字节与缓存字节保持一致，缓存域 1 / 行 4 不变，安装使用 pnpm 11.7.0，profile 独立且空凭据，未提交模型请求。真实 Web 设置页验收在纯官方 0.2.1-alpha.5（Linux x64）完成。
 
-**本轮未验证**：原生日常 Electron 界面、macOS、Windows、Apple Silicon、其他宿主版本。桌面应用自身的跨平台测试不计入本插件测试。分层结果见 [VALIDATION.md](VALIDATION.md)。
+**0.2.2 当时未验证**：原生日常 Electron 界面、macOS、Windows、Apple Silicon、其他宿主版本。桌面应用自身的跨平台测试不计入本插件测试。分层结果见 [VALIDATION.md](VALIDATION.md)。
 
 DSH peer 保留 `*`，不会仅凭版本号拒绝宿主；这不代表所有版本兼容。缺必需服务由宿主 Loader 提示等待，缺成员由插件报错，均不使用版本豁免。
 

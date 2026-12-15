@@ -2,12 +2,14 @@
 
 <h1>DSH Usage Statistics · 使用统计</h1>
 
+<p><strong>已支持最新版 DSH（0.3.0-rc.2）</strong> · <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2">宿主为预发布版</a></p>
+
 <p><img src="../docs/images/cover-v2.png" alt="Usage Statistics · 用量统计（品牌插画）" width="100%"></p>
 
 <p>把已有会话的 Token 用量、活动与常用工具看清楚。</p>
 
 <p>
-  <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.4"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.0.4-4D6BFE?style=flat-square" alt="版本: 1.0.4"></a>
+  <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.0.5-4D6BFE?style=flat-square" alt="版本: 1.0.5"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-%E4%B8%AD%E6%96%87-4D6BFE?style=flat-square" alt="文档: 中文"></a>
 </p>
 
@@ -18,7 +20,9 @@
 ---
 
 <!-- current-source -->
-当前开发源码：**1.0.4** · [分支 `main`](https://github.com/Missher12/Missher-DSH-Usage-Statistics/tree/main)。安装包以实际 Release 为准。
+使用统计 **1.0.5** · [下载安装包与校验文件](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5)
+
+截至 2026 年 12 月 15 日，在 Intel Mac 上通过了官方 DSH 隔离 Web 宿主测试。用合成会话核对了首次打开、刷新、53 周热力图、24 小时分布、配色和键盘操作，覆盖浅色、深色和窄窗口。未验证其他平台或桌面客户端的完整交互。
 <!-- /current-source -->
 
 ## 功能一览
@@ -32,7 +36,7 @@
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.4) 下载对应版本的 `.tgz` 安装包。
+1. 从 [Releases](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5) 下载对应版本的 `.tgz` 安装包。
 2. 在 DSH **插件 → 添加插件** 中选择下载的文件，安装并启用；按宿主提示重新加载或正常重启。
 3. 打开 **设置 → 使用统计**，查看当前 DSH 数据目录中的已有记录。
 
@@ -51,8 +55,8 @@
 | --- | --- | --- |
 | 1. 看长期活动 | 从 53 周活动图了解使用分布，再选择每日、每周或累计视角。 | 活跃日期和连续使用天数描述习惯，不直接等同工作产出。 |
 | 2. 看今天节奏 | 切换今天的 0–23 点小时活动，悬停查看相应时段。 | 先看日期和时区，再比较峰值，避免把不同日期的小时图并列判断。 |
-| 3. 看使用结构 | 展开模型、已记录思考档位、工具及 Skill 排行。 | 排行来自宿主记录；没有记录的字段不会自动补成推测值。 |
-| 4. 调整显示 | 选择浅色或深色主题下清楚的活动配色。 | 颜色深浅帮助观察分布，具体数值仍以悬停明细为准。 |
+| 3. 看使用结构 | 在「活动洞察」中查看模型和推理强度，在「最常用的功能」中查看工具及 Skill 排行。 | 排行来自宿主记录；没有记录的字段不会自动补成推测值。 |
+| 4. 调整显示 | 在「Token 活动」旁点「配色」，选取预设或自定义颜色。 | 颜色深浅帮助观察分布，具体数值仍以悬停明细为准。 |
 
 ### 试一次
 
@@ -73,7 +77,7 @@
 | 费用判断 | 统计展示实际可用记录；缺少计价依据时不能据此估算完整账单。 |
 
 <!-- existing-screenshots -->
-### 界面示例
+### 历史界面示例（0.2.2）
 
 <table><tr><td><a href="../docs/images/usage-0.2.2-light.png"><img src="../docs/images/usage-0.2.2-light.png" alt="浅色主界面：累计用量、53×7 颗粒图与设置区块" width="100%"></a></td><td><a href="../docs/images/usage-0.2.2-hourly-dark.png"><img src="../docs/images/usage-0.2.2-hourly-dark.png" alt="深色主题：小时活动柱状图与悬停用量提示" width="100%"></a></td></tr></table>
 

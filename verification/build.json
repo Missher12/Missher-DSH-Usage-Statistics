@@ -1,5 +1,5 @@
 {
-  "version": "1.0.4",
+  "version": "1.0.5",
   "externalImports": [
     {
       "path": "react",
@@ -8,11 +8,6 @@
     },
     {
       "path": "react",
-      "kind": "require-call",
-      "external": true
-    },
-    {
-      "path": "@deepseek-ai/dsh-client-ui-primitives",
       "kind": "require-call",
       "external": true
     },

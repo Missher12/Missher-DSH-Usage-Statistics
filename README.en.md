@@ -1,14 +1,18 @@
 # DeepSeek Harness Usage Statistics
 
+**Usage Statistics 1.0.5 supports the latest DSH release, [0.3.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2).** This host build is a prerelease as of December 15, 2026.
+
+On an Intel Mac, we tested the plugin in an isolated instance of the official DSH Web host. Synthetic sessions covered initial load, refresh, the 53-week heatmap, hourly activity, color selection and keyboard controls in light and dark themes at multiple widths. Other platforms and full desktop interaction remain unverified.
+
 ![Usage Statistics · 用量统计（品牌插画）](docs/images/cover-v2.png)
 
-[简体中文](README.md) · [Downloads](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases) · [Desktop application](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
+[简体中文](README.md) · [Download 1.0.5 and checksums](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5) · [Desktop application](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
 
 Local session and Token statistics with daily and hourly activity charts for DeepSeek Harness.
 
 An independently installable, removable Harness Bundle named `@missher/dsh-usage-statistics`. Open **Settings → Usage Statistics** after enabling it. Reading existing records does not require an API key. During the **0.2.2** stage, installation, Loader and install-lifecycle acceptance ran on three real hosts, while the real Web interface was reviewed only on the plain official 0.2.1-alpha.5 runtime. See Releases for the installable archive and checksums.
 
-## Compatibility range (0.2.2)
+## Historical compatibility results (0.2.2)
 
 Declared peers:
 
@@ -60,7 +64,7 @@ Runtime dependencies are the Host's `sessionPersistence`, `storageDomain`, Typer
 
 **Exercised for 0.2.2**: the same tarball was installed, booted, snapshotted, rebuilt from a v3 derived cache into v4, restarted, removed and reinstalled in separate processes on the Missher community rc.2, the Missher community alpha.2 and the plain official npm runtime 0.2.1-alpha.5. Durable session bytes and cache bytes were preserved, cache domain 1 / row 4 is unchanged, the installer used pnpm 11.7.0, each profile was isolated with empty credentials, and no model request was submitted. The real Web settings-page review ran **only** on the plain official 0.2.1-alpha.5 runtime (Linux x64).
 
-**Not verified in this round**: the native daily Electron surface, macOS, Windows, Apple Silicon and other host versions. Desktop application tests are not treated as plugin tests. See [VALIDATION.md](VALIDATION.md) for the layer table.
+**Untested for 0.2.2**: the native daily Electron surface, macOS, Windows, Apple Silicon and other host versions. Desktop application tests are not treated as plugin tests. See [VALIDATION.md](VALIDATION.md) for the layer table.
 
 DSH peer ranges remain `*`, so a host is not rejected by its version number alone; this is not a promise of compatibility with every version. A missing required service is reported by the Host Loader as waiting, a missing member is reported by the plugin, and neither path uses a version exemption.
 
@@ -77,7 +81,7 @@ Back up the active profile before updating. Keep the same package name and avoid
 For an initialized **Web/CLI profile** named `web`:
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-usage-statistics-0.2.2.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-usage-statistics-1.0.5.tgz
 dsh --profile web --no-open
 # After stopping the Web profile:
 dsh plugin --profile web remove @missher/dsh-usage-statistics

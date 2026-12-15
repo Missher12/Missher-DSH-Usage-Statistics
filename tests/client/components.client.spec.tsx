@@ -19,6 +19,9 @@ afterEach(() => {
   setParticleColor('')
 })
 
+const metricValue = (value: string) => (_: string, element: Element | null) =>
+  element?.tagName === 'DD' && element.textContent === value
+
 const t = ((key: UsageInsightsLocaleKey): string => en[key]) as UsageInsightsSectionProps['t']
 const activity: UsageInsightsSnapshot['activity'] = Array.from({ length: 371 }, (_, index) => ({
   date: new Date(Date.UTC(2025, 7, 17 + index)).toISOString().slice(0, 10),
@@ -79,7 +82,7 @@ describe('UsageInsightsSection', () => {
     render(<UsageInsightsSection {...props(load)} />)
     expect((await screen.findByLabelText(en.customColor) as HTMLInputElement).value).toBe('#1b9d80')
     fireEvent.click(screen.getByRole('button', { name: en.particleColor }))
-    fireEvent.click(screen.getByRole('menuitem', { name: en.themeColor }))
+    fireEvent.click(screen.getByRole('radio', { name: en.themeColor }))
     expect(screen.getByRole('tabpanel').style.getPropertyValue('--usage-particle-color')).toContain('--dsw-alias-state-business-primary')
   })
 
@@ -110,7 +113,7 @@ describe('UsageInsightsSection', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(screen.getByText('96.5K')).toBeTruthy()
+    expect(screen.getByText(metricValue('96.5K'))).toBeTruthy()
     expect(screen.getByText(en.partial.replace('{sessions}', '0').replace('{samples}', '2'))).toBeTruthy()
   })
 
@@ -123,7 +126,7 @@ describe('UsageInsightsSection', () => {
     expect(screen.getByRole('alert').textContent).toBe(en.error)
 
     await act(async () => { deferred.resolve(SNAPSHOT); await deferred.promise })
-    expect(screen.getByText('96.5K')).toBeTruthy()
+    expect(screen.getByText(metricValue('96.5K'))).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -141,10 +144,9 @@ describe('UsageInsightsSection', () => {
 
     await act(async () => { deferred.resolve(SNAPSHOT) })
 
-    expect(screen.getByText('96.5K')).toBeTruthy()
-    expect(screen.getByText('15.7K')).toBeTruthy()
-    expect(screen.getByText('6h 22m')).toBeTruthy()
-    expect(screen.getAllByText('22')).toHaveLength(2)
+    const values = Array.from(view.container.querySelectorAll('dl:first-of-type > div > dd')).slice(0, 5)
+    expect(values.map(cell => cell.textContent)).toEqual(['96.5K', '15.7K', '6h 22m', '22d', '22d'])
+    expect(values.map(cell => cell.querySelector('em')?.textContent)).toEqual(['K', 'K', 'h', 'd', 'd'])
     expect(screen.getByRole('status').textContent).toContain('2 token records')
     expect(view.container.querySelectorAll('[data-activity-day]')).toHaveLength(371)
     expect(screen.getByText('58%')).toBeTruthy()
@@ -156,19 +158,19 @@ describe('UsageInsightsSection', () => {
 
   it('reuses the last process-memory snapshot while a background refresh settles', async () => {
     const first = render(<UsageInsightsSection {...props(async () => SNAPSHOT)} />)
-    await screen.findByText('96.5K')
+    await screen.findByText(metricValue('96.5K'))
     first.unmount()
 
     const refresh = Promise.withResolvers<UsageInsightsSnapshot>()
     const load = vi.fn(() => refresh.promise)
     const second = render(<UsageInsightsSection {...props(load)} />)
-    expect(screen.getByText('96.5K')).toBeTruthy()
+    expect(screen.getByText(metricValue('96.5K'))).toBeTruthy()
     expect(second.container.querySelector('section')?.getAttribute('aria-busy')).toBe('true')
     expect(second.container.querySelector('[data-usage-skeleton]')).toBeNull()
 
     await act(async () => { refresh.reject(new Error('private refresh detail')) })
 
-    expect(screen.getByText('96.5K')).toBeTruthy()
+    expect(screen.getByText(metricValue('96.5K'))).toBeTruthy()
     expect(second.container.querySelector('[data-usage-refresh-stale]')?.textContent).toContain(en.refreshFailed)
     expect(screen.queryByText('private refresh detail')).toBeNull()
 
@@ -177,7 +179,7 @@ describe('UsageInsightsSection', () => {
       summary: { ...SNAPSHOT.summary, totalTokens: 100_000 },
     })
     fireEvent.click(screen.getByRole('button', { name: en.retry }))
-    expect(await screen.findByText('100K')).toBeTruthy()
+    expect(await screen.findByText(metricValue('100K'))).toBeTruthy()
     expect(load).toHaveBeenCalledTimes(2)
   })
 
@@ -418,10 +420,36 @@ describe('hourly activity and palette', () => {
     const load = vi.fn().mockResolvedValue(SNAPSHOT)
     render(<UsageInsightsSection {...props(load)} />)
     fireEvent.click(await screen.findByRole('button', { name: en.particleColor }))
-    fireEvent.click(screen.getByRole('menuitem', { name: en.tealColor }))
+    fireEvent.click(screen.getByRole('radio', { name: en.tealColor }))
     expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: en.particleColor }))
     expect(screen.getByRole('tabpanel').style.getPropertyValue('--usage-particle-color')).toBe('#369f97')
     expect(screen.queryByText(/^Today/)).toBeNull()
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+  it('keeps the palette inline and restores focus without changing a cancelled choice', async () => {
+    const load = vi.fn().mockResolvedValue(SNAPSHOT)
+    const view = render(<UsageInsightsSection {...props(load)} />)
+    const trigger = await screen.findByRole('button', { name: en.particleColor })
+    expect(trigger.hasAttribute('aria-haspopup')).toBe(false)
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    fireEvent.click(trigger)
+    expect(screen.getAllByRole('radio')).toHaveLength(7)
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: en.themeColor }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: en.violetColor }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(document.activeElement).toBe(trigger)
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: en.closePalette }))
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(trigger)
+    fireEvent.click(view.container)
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect(view.container.querySelector('select,details,[role=combobox],[aria-haspopup]')).toBeNull()
+    expect(screen.getByRole('tabpanel').style.getPropertyValue('--usage-particle-color')).toContain('--dsw-alias-state-business-primary')
     expect(load).toHaveBeenCalledTimes(1)
   })
   it('keeps all zero-use hours readable without inventing a peak', async () => {
