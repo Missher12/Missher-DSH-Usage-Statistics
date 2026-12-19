@@ -122,6 +122,9 @@ export class UsageStatistics extends TypertRemoteService {
   private table?: KvTable<SessionId, unknown>
   private batch!: DomainGlobal<unknown>
   private cachedRows = new Map<string, unknown>()
+  // Batch entries are immutable for one service lifetime. Replacements have
+  // new identities. Keep only validated copies, never memoize legacy table reads.
+  private readonly parsedBatch = new WeakMap<object, CacheRecord>()
   private refreshInFlight: Promise<UsageInsightsSnapshot> | undefined
   private readonly dirty = new Set<string>()
   private readonly eventGeneration = new Map<string, number>()
@@ -234,8 +237,20 @@ export class UsageStatistics extends TypertRemoteService {
       if (!listedIds.has(id)) (nextCache ??= new Map(this.cachedRows)).delete(id)
     }
 
-    const results = await this.mapConcurrent(snapshots, SESSION_READ_CONCURRENCY,
-      snapshot => this.rowFor(snapshot, timeZone, signal))
+    // Unchanged, inactive rows need no live service lookup. Check dirtiness
+    // when each worker visits the snapshot, including after an awaited read.
+    const { cachedRows, parsedBatch, liveRows, dirty } = this
+    const results = await this.mapConcurrent(snapshots, SESSION_READ_CONCURRENCY, snapshot => {
+      const id = String(snapshot.header.id)
+      const raw = cachedRows.get(id)
+      if (typeof raw === 'object' && raw !== null && !liveRows.has(id) && !dirty.has(id)) {
+        const record = parsedBatch.get(raw)
+        if (record && this.matches(record, snapshot, timeZone)) {
+          return Promise.resolve<RefreshResult>({ row: record.row, fromBatch: true })
+        }
+      }
+      return this.rowFor(snapshot, timeZone, signal)
+    })
     const rows: SessionUsageRow[] = []
     const replacedLegacy: SessionId[] = []
     let omittedSessions = 0
@@ -301,7 +316,7 @@ export class UsageStatistics extends TypertRemoteService {
       return { row: liveCached.record.row }
     }
     if (!this.dirty.has(id) && tail === undefined) {
-      const batched = this.matchingRow(this.cachedRows.get(id), snapshot, timeZone)
+      const batched = this.matchingRow(this.cachedRows.get(id), snapshot, timeZone, this.parsedBatch)
       if (batched !== undefined) return { row: batched, fromBatch: true }
       const legacy = this.matchingRow(this.requireTable().get(snapshot.header.id), snapshot, timeZone)
       if (legacy !== undefined) return { row: legacy }
@@ -374,10 +389,17 @@ export class UsageStatistics extends TypertRemoteService {
     raw: unknown,
     snapshot: SessionPersistenceSnapshot,
     timeZone: string,
+    parsed?: WeakMap<object, CacheRecord>,
   ): SessionUsageRow | undefined {
-    if (raw === undefined) return undefined
-    const cached = cacheRecordSchema.safeParse(raw)
-    return cached.success && this.matches(cached.data, snapshot, timeZone) ? cached.data.row : undefined
+    if (typeof raw !== 'object' || raw === null) return undefined
+    let record = parsed?.get(raw)
+    if (!record) {
+      const cached = cacheRecordSchema.safeParse(raw)
+      if (!cached.success) return undefined
+      record = cached.data
+      parsed?.set(raw, record)
+    }
+    return this.matches(record, snapshot, timeZone) ? record.row : undefined
   }
 
   /** Bounded ordered concurrency without exposing mutable worker state. */

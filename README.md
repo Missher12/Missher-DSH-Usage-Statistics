@@ -1,12 +1,14 @@
 # DeepSeek Harness 使用统计
 
-**已支持最新版 DSH（0.3.0-rc.2）**。截至 2026 年 12 月 15 日，该宿主版本为[官方预发布版](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2)。
+**使用统计 1.0.6 支持 [DSH 0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)**，该宿主版本为预发布版。
 
-使用统计 1.0.5 在 Intel Mac 上通过了官方 DSH 隔离 Web 宿主测试。用合成会话核对了首次打开、刷新、53 周热力图、24 小时分布、配色和键盘操作，覆盖浅色、深色和窄窗口。未验证其他平台或桌面客户端的完整交互。
+这版复用已校验的会话统计和时区换算结果，减少重复刷新时的工作量。沿用现有 Rust/WASM 聚合器和 JavaScript 回退，缓存格式不变。历史会话较多时收益更明显，小样本首次打开未见稳定提速。
+
+已在 Intel Mac 的官方 DSH 隔离 Web 宿主中，用合成会话核对首次打开、刷新、53 周热力图、24 小时分布和增量更新。其他平台和桌面客户端完整交互未验证。
 
 ![Usage Statistics · 用量统计（品牌插画）](docs/images/cover-v2.png)
 
-使用统计 **1.0.5** · [下载安装包与校验文件](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5) · [English](README.en.md) · [桌面端](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
+使用统计 **1.0.6** · [下载安装包与校验文件](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.6) · [English](README.en.md) · [桌面端](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
 
 汇总本地会话的 Token 用量、每日与小时活动，以及模型、工具和技能使用情况。
 

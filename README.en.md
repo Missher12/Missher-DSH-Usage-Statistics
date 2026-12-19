@@ -1,12 +1,14 @@
 # DeepSeek Harness Usage Statistics
 
-**Usage Statistics 1.0.5 supports the latest DSH release, [0.3.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2).** This host build is a prerelease as of December 15, 2026.
+**Usage Statistics 1.0.6 supports [DSH 0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)**, a prerelease of the host.
 
-On an Intel Mac, we tested the plugin in an isolated instance of the official DSH Web host. Synthetic sessions covered initial load, refresh, the 53-week heatmap, hourly activity, color selection and keyboard controls in light and dark themes at multiple widths. Other platforms and full desktop interaction remain unverified.
+Repeated refreshes reuse validated session statistics and local calendar calculations. The existing Rust/WASM reducer, JavaScript fallback and cache format are unchanged. Large histories benefited most in testing. Small histories showed no consistent improvement on first open.
+
+On an Intel Mac, we tested first open, refresh, the 53-week heatmap, hourly activity and incremental updates with synthetic sessions in the official DSH Web host using an isolated profile. Other platforms and full desktop interaction remain unverified.
 
 ![Usage Statistics · 用量统计（品牌插画）](docs/images/cover-v2.png)
 
-[简体中文](README.md) · [Download 1.0.5 and checksums](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5) · [Desktop application](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
+[简体中文](README.md) · [Download 1.0.6 and checksums](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.6) · [Desktop application](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
 
 Local session and Token statistics with daily and hourly activity charts for DeepSeek Harness.
 
@@ -81,7 +83,7 @@ Back up the active profile before updating. Keep the same package name and avoid
 For an initialized **Web/CLI profile** named `web`:
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-usage-statistics-1.0.5.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-usage-statistics-1.0.6.tgz
 dsh --profile web --no-open
 # After stopping the Web profile:
 dsh plugin --profile web remove @missher/dsh-usage-statistics

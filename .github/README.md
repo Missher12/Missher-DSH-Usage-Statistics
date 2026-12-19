@@ -2,14 +2,14 @@
 
 <h1>DSH Usage Statistics · 使用统计</h1>
 
-<p><strong>已支持最新版 DSH（0.3.0-rc.2）</strong> · <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2">宿主为预发布版</a></p>
+<p><strong>已支持 DSH 0.3.0-rc.4</strong> · <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4">宿主为预发布版</a></p>
 
 <p><img src="../docs/images/cover-v2.png" alt="Usage Statistics · 用量统计（品牌插画）" width="100%"></p>
 
-<p>把已有会话的 Token 用量、活动与常用工具看清楚。</p>
+<p>查看本地会话的 Token 用量、活动与常用工具。1.0.6 减少了刷新历史统计时的重复计算。</p>
 
 <p>
-  <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.0.5-4D6BFE?style=flat-square" alt="版本: 1.0.5"></a>
+  <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.6"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.0.6-4D6BFE?style=flat-square" alt="版本: 1.0.6"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-%E4%B8%AD%E6%96%87-4D6BFE?style=flat-square" alt="文档: 中文"></a>
 </p>
 
@@ -20,9 +20,9 @@
 ---
 
 <!-- current-source -->
-使用统计 **1.0.5** · [下载安装包与校验文件](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5)
+使用统计 **1.0.6** · [下载安装包与校验文件](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.6)
 
-截至 2026 年 12 月 15 日，在 Intel Mac 上通过了官方 DSH 隔离 Web 宿主测试。用合成会话核对了首次打开、刷新、53 周热力图、24 小时分布、配色和键盘操作，覆盖浅色、深色和窄窗口。未验证其他平台或桌面客户端的完整交互。
+使用统计 1.0.6 在 Intel Mac 上通过了官方 DSH 0.3.0-rc.4 隔离 Web 宿主测试。用合成会话核对了首次打开、刷新、每日、每周与累计图表、24 小时分布和增量更新。历史会话较多时，重复刷新收益更明显。小样本首次打开未见稳定提速，其他平台与桌面客户端完整交互未验证。
 <!-- /current-source -->
 
 ## 功能一览
@@ -36,7 +36,7 @@
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.5) 下载对应版本的 `.tgz` 安装包。
+1. 从 [Releases](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.6) 下载对应版本的 `.tgz` 安装包。
 2. 在 DSH **插件 → 添加插件** 中选择下载的文件，安装并启用；按宿主提示重新加载或正常重启。
 3. 打开 **设置 → 使用统计**，查看当前 DSH 数据目录中的已有记录。
 

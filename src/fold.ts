@@ -2,7 +2,32 @@
 
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session/types'
 import type { SessionUsageRow, UsageDay, UsageHour, UsageTokenBuckets } from './types.ts'
-import { createUsageDateFormatter, createUsageHourFormatter } from './calendar.ts'
+
+// A refresh often folds many sessions in the same zone. Keep one immutable
+// formatter, never the session data. A live fold retains its own zone on a switch.
+let lastCalendar: { zone: string; formatter: Intl.DateTimeFormat } | undefined
+
+function sessionCalendar(zone: string) {
+  if (lastCalendar?.zone !== zone) {
+    const formatter = new Intl.DateTimeFormat('en', {
+      timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', hourCycle: 'h23',
+    })
+    lastCalendar = { zone, formatter }
+  }
+  const { formatter } = lastCalendar
+  // Zone transitions occur on whole seconds. Cache only the last projected
+  // second of this fold, including for interleaved out-of-order events.
+  let previous: { second: number; date: string; hour: number } | undefined
+  return (time: number) => {
+    const second = Math.floor(new Date(time).getTime() / 1000)
+    if (previous?.second === second) return previous
+    const parts = formatter.formatToParts(time)
+    const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)!.value
+    previous = { second, date: `${value('year')}-${value('month')}-${value('day')}`, hour: Number(value('hour')) }
+    return previous
+  }
+}
 
 interface UsageSample {
   readonly buckets: UsageTokenBuckets
@@ -124,9 +149,8 @@ export function foldSessionUsage(
 /** Keep a fold at a known prefix so subsequent committed events can extend it. */
 export function createSessionUsageFold(header: SessionHeader, timeZone: string, inheritedEventCount: number) {
   // Constructing the formatter validates the time zone even for an empty log.
-  const dateKey = createUsageDateFormatter(timeZone)
-  const hourKey = createUsageHourFormatter(timeZone)
-  void dateKey(header.createdAt)
+  const calendar = sessionCalendar(timeZone)
+  void calendar(header.createdAt)
   const days = new Map<string, DayAccumulator>()
   const skills = new Map<string, number>()
   const tools = new Map<string, number>()
@@ -150,7 +174,7 @@ export function createSessionUsageFold(header: SessionHeader, timeZone: string, 
 
       if (item.type === 'user/message') {
         const source = item.data.source as { kind?: string; name?: string }
-        if (source.kind === 'user') dayOf(days, dateKey(item.time)).humanMessages += 1
+        if (source.kind === 'user') dayOf(days, calendar(item.time).date).humanMessages += 1
         if (source.kind === 'skill-invocation' && typeof source.name === 'string') increment(skills, source.name)
       } else if (item.type === 'request/header') {
         const config = item.data.header.config
@@ -174,7 +198,7 @@ export function createSessionUsageFold(header: SessionHeader, timeZone: string, 
         const name = data.name
         if (typeof name === 'string' && name.length > 0) {
           increment(tools, name)
-          dayOf(days, dateKey(item.time)).toolCalls += 1
+          dayOf(days, calendar(item.time).date).toolCalls += 1
           if (type === 'tool/call' && name === 'skill' && typeof data.arguments === 'string') {
             const skillName = skillNameFromArguments(data.arguments)
             if (skillName !== undefined) increment(skills, skillName)
@@ -191,10 +215,9 @@ export function createSessionUsageFold(header: SessionHeader, timeZone: string, 
           invalidSamples += 1
         } else {
           const key = `${observed.turn}:${observed.step}:${attempts.get(stepKey) ?? 0}`
+          const { date, hour } = calendar(item.time)
           samples.set(key, {
-            buckets,
-            date: dateKey(item.time),
-            hour: hourKey(item.time),
+            buckets, date, hour,
             ...currentModel === undefined ? {} : { model: currentModel },
             ...currentReasoningEffort === undefined ? {} : { reasoningEffort: currentReasoningEffort },
           })

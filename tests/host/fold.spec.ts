@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session/types'
-import { foldSessionUsage } from '../../src/fold.ts'
+import { createSessionUsageFold, foldSessionUsage } from '../../src/fold.ts'
 
 const header = (overrides: Partial<SessionHeader> = {}): SessionHeader => ({
   version: 4,
@@ -43,6 +43,28 @@ const assistant = (turn: number, step: number, usage: {
 })
 
 describe('foldSessionUsage', () => {
+  it('keeps folds independent across zones, midnight, DST and reordered timestamps', () => {
+    const ny = createSessionUsageFold(header(), 'America/New_York', 0)
+    const ktm = createSessionUsageFold(header(), 'Asia/Kathmandu', 0)
+    const times = ['2026-03-08T04:59:59.999Z', '2026-03-08T05:00:00Z',
+      '2026-03-08T07:00:00Z', '2026-03-08T06:59:59.999Z', '2026-03-08T06:59:59.100Z']
+    for (const [i, time] of times.entries()) {
+      const ev = { ...assistant(i, 0, { inputTokens: 1, outputTokens: 1 }), time: Date.parse(time), seq: SessionSeq(i) }
+      ny.append([ev])
+      ktm.append([ev])
+    }
+    expect(ny.snapshot().hourly).toEqual([
+      { date: '2026-03-07', hour: 23, tokens: 2 },
+      { date: '2026-03-08', hour: 0, tokens: 2 },
+      { date: '2026-03-08', hour: 1, tokens: 4 },
+      { date: '2026-03-08', hour: 3, tokens: 2 },
+    ])
+    expect(ktm.snapshot().hourly).toEqual([
+      { date: '2026-03-08', hour: 10, tokens: 4 },
+      { date: '2026-03-08', hour: 12, tokens: 6 },
+    ])
+  })
+
   it('counts retry attempts separately and ignores non-usage stream chunks', () => {
     const events: SessionEvent[] = [assistant(1, 0, { inputTokens: 7, outputTokens: 3 })]
     for (const retry of [1, 2]) {

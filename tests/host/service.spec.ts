@@ -159,6 +159,46 @@ describe('UsageStatistics', () => {
     expect(persistence.open).toHaveBeenCalledTimes(1)
   })
 
+  it('invalidates a warmed batch on events, revision, identity and time zone changes', async () => {
+    vi.setSystemTime(new Date('2026-08-18T18:00:00Z'))
+    const log = stored('one', 'r1', [userEvent(0, '2026-08-17T23:59:59.999Z')])
+    const { ctx, gateway, persistence } = await harness([log])
+    const warm = async (messages: number, reads: number) => {
+      for (let i = 0; i < 3; i++) {
+        const result = await gateway.snapshot()
+        expect(result.activity.reduce((n, day) => n + day.humanMessages, 0)).toBe(messages)
+      }
+      expect(persistence.open).toHaveBeenCalledTimes(reads)
+    }
+    await warm(1, 1)
+    log.events.push(userEvent(1, '2026-08-18T00:00:00Z'))
+    ctx.emit('session/event', { id: log.header.id } as Session, log.events[1]!)
+    await warm(2, 2)
+    log.revision = 'r2'
+    log.events = [userEvent(0, '2026-08-18T17:00:00Z')]
+    await warm(1, 3)
+    log.header = { ...log.header, createdAt: log.header.createdAt + 1 }
+    await warm(1, 4)
+    gateway.config.timeZone = 'Asia/Shanghai'
+    await warm(1, 5)
+    expect((await gateway.snapshot()).activity.find(d => d.date === '2026-08-19')?.humanMessages).toBe(1)
+  })
+
+  it('revalidates a persisted batch on restart and rejects a malformed hour', async () => {
+    const log = stored('one', 'r1', [userEvent(0, '2026-08-17T12:00:00Z')])
+    const { gateway, pool } = await harness([log])
+    await gateway.snapshot()
+    await gateway.snapshot()
+    const reopened = await harness([log], pool)
+    await reopened.gateway.snapshot()
+    expect(reopened.persistence.open).not.toHaveBeenCalled()
+    const record = durableRows(pool).get('one') as { row: { hourly: unknown[] } }
+    record.row.hourly = [{ date: '2026-08-17', hour: 24, tokens: 100 }]
+    const rebuilt = await harness([log], pool)
+    expect((await rebuilt.gateway.snapshot()).hourly.tokens).toEqual(Array(24).fill(0))
+    expect(rebuilt.persistence.open).toHaveBeenCalledTimes(1)
+  })
+
   it('publishes a cold refresh in one durable cache write and skips warm writes', async () => {
     const { ctx, gateway } = await harness([
       stored('one', 'r1', [userEvent(0, '2026-08-16T12:00:00.000Z')]),
