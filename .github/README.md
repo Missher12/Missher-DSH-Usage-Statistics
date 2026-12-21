@@ -9,7 +9,7 @@
 <p>查看本地会话的 Token 用量、活动与常用工具。1.0.6 减少了刷新历史统计时的重复计算。</p>
 
 <p>
-  <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.6"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.0.6-4D6BFE?style=flat-square" alt="版本: 1.0.6"></a>
+  <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.7"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-1.0.7-4D6BFE?style=flat-square" alt="版本: 1.0.7"></a>
   <a href="https://github.com/Missher12/Missher-DSH-Usage-Statistics"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-%E4%B8%AD%E6%96%87-4D6BFE?style=flat-square" alt="文档: 中文"></a>
 </p>
 
@@ -20,7 +20,7 @@
 ---
 
 <!-- current-source -->
-使用统计 **1.0.6** · [下载安装包与校验文件](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.6)
+使用统计 **1.0.7** · [下载安装包与校验文件](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.7)
 
 使用统计 1.0.6 在 Intel Mac 上通过了官方 DSH 0.3.0-rc.4 隔离 Web 宿主测试。用合成会话核对了首次打开、刷新、每日、每周与累计图表、24 小时分布和增量更新。历史会话较多时，重复刷新收益更明显。小样本首次打开未见稳定提速，其他平台与桌面客户端完整交互未验证。
 <!-- /current-source -->
@@ -36,7 +36,7 @@
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.6) 下载对应版本的 `.tgz` 安装包。
+1. 从 [Releases](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.7) 下载对应版本的 `.tgz` 安装包。
 2. 在 DSH **插件 → 添加插件** 中选择下载的文件，安装并启用；按宿主提示重新加载或正常重启。
 3. 打开 **设置 → 使用统计**，查看当前 DSH 数据目录中的已有记录。
 
