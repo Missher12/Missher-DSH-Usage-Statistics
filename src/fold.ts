@@ -7,9 +7,9 @@ import type { SessionUsageRow, UsageDay, UsageHour, UsageTokenBuckets } from './
 // formatter, never the session data. A live fold retains its own zone on a switch.
 let lastCalendar: { zone: string; formatter: Intl.DateTimeFormat } | undefined
 
-function sessionCalendar(zone: string) {
+export function sessionCalendar(zone: string) {
   if (lastCalendar?.zone !== zone) {
-    const formatter = new Intl.DateTimeFormat('en', {
+    const formatter = new Intl.DateTimeFormat('en-US', {
       timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
       hour: '2-digit', hourCycle: 'h23',
     })
@@ -22,6 +22,14 @@ function sessionCalendar(zone: string) {
   return (time: number) => {
     const second = Math.floor(new Date(time).getTime() / 1000)
     if (previous?.second === second) return previous
+    // Common ICU output, with the parts API for other locale layouts and
+    // non-four-digit years. Both paths use the same zone-aware formatter.
+    const text = formatter.format(time)
+    if (text.length === 14 && text[2] === '/' && text[5] === '/' && text[10] === ',' && text[11] === ' ') {
+      const date = text.slice(6, 10) + '-' + text.slice(0, 2) + '-' + text.slice(3, 5)
+      previous = { second, date, hour: Number(text.slice(12)) }
+      return previous
+    }
     const parts = formatter.formatToParts(time)
     const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)!.value
     previous = { second, date: `${value('year')}-${value('month')}-${value('day')}`, hour: Number(value('hour')) }
@@ -33,13 +41,10 @@ interface UsageSample {
   readonly buckets: UsageTokenBuckets
   readonly date: string
   readonly hour: number
-  readonly model?: string
-  readonly reasoningEffort?: string
 }
 
 interface DayAccumulator {
   humanMessages: number
-  tokens: number
   toolCalls: number
 }
 
@@ -63,13 +68,8 @@ function tokenBuckets(value: unknown): UsageTokenBuckets | undefined {
   const output = usage.outputTokens
   const cacheRead = usage.cacheReadTokens ?? 0
   const cacheWrite = usage.cacheWriteTokens ?? 0
-  if (![uncachedInput, output, cacheRead, cacheWrite].every(validCount)) return undefined
-  return {
-    uncachedInput: uncachedInput as number,
-    output: output as number,
-    cacheRead: cacheRead as number,
-    cacheWrite: cacheWrite as number,
-  }
+  if (!validCount(uncachedInput) || !validCount(output) || !validCount(cacheRead) || !validCount(cacheWrite)) return
+  return { uncachedInput, output, cacheRead, cacheWrite }
 }
 
 /** Add one count into a deterministic name counter. */
@@ -87,23 +87,21 @@ function recordOf(map: Map<string, number>): Record<string, number> {
 function dayOf(days: Map<string, DayAccumulator>, date: string): DayAccumulator {
   let day = days.get(date)
   if (day === undefined) {
-    day = { humanMessages: 0, tokens: 0, toolCalls: 0 }
+    day = { humanMessages: 0, toolCalls: 0 }
     days.set(date, day)
   }
   return day
 }
 
 /** Read the final usage sample without expanding compact text and reasoning runs. */
-function usageOf(event: SessionEvent): { turn: number; step: number; usage: unknown } | undefined {
-  if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') return undefined
-  const { turn, step } = event.data
+function usageOf(event: Extract<SessionEvent, { type: 'assistant/message' | 'assistant/attempt' }>): { usage?: unknown } | undefined {
   if (event.type === 'assistant/message' && event.data.usage !== undefined) {
-    return { turn, step, usage: event.data.usage }
+    return event.data
   }
   for (let index = event.data.stream.length - 1; index >= 0; index -= 1) {
     const record = event.data.stream[index]
     if (record?.type === 'chunk' && record.chunk.type === 'usage') {
-      return { turn, step, usage: record.chunk.usage }
+      return record.chunk
     }
   }
   return undefined
@@ -155,11 +153,18 @@ export function createSessionUsageFold(header: SessionHeader, timeZone: string, 
   const skills = new Map<string, number>()
   const tools = new Map<string, number>()
   const samples = new Map<string, UsageSample>()
-  const routes = new Map<string, Pick<UsageSample, 'model' | 'reasoningEffort'>>()
+  const routes = new Map<string, { model?: string; reasoningEffort?: string }>()
+  // Replacing a previously counted key can affect overflow decisions for
+  // every later sample. In that case replay in original insertion order.
+  let pending: Map<string, UsageSample> | undefined
+  let tokens = zeroTokens()
+  let totalTokens = 0
+  let validUsageSamples = 0
+  const dailyTokens = new Map<string, number>()
+  const hours = new Map<string, UsageHour>()
   const attempts = new Map<string, number>()
   const openTurns = new Map<number, number>()
-  let currentModel: string | undefined
-  let currentReasoningEffort: string | undefined
+  let route: { model?: string; reasoningEffort?: string } = {}
   let completedTurnDurationMs = 0
   let completedTurnCount = 0
   let invalidSamples = 0
@@ -178,8 +183,7 @@ export function createSessionUsageFold(header: SessionHeader, timeZone: string, 
         if (source.kind === 'skill-invocation' && typeof source.name === 'string') increment(skills, source.name)
       } else if (item.type === 'request/header') {
         const config = item.data.header.config
-        currentModel = `${config.provider}/${config.model}`
-        currentReasoningEffort = config.reasoningEffort
+        route = { model: `${config.provider}/${config.model}`, reasoningEffort: config.reasoningEffort }
       } else if (item.type === 'turn/start') {
         openTurns.set(item.data.turn, item.time)
       } else if (item.type === 'turn/end') {
@@ -206,97 +210,85 @@ export function createSessionUsageFold(header: SessionHeader, timeZone: string, 
         }
       }
 
-      const stepKey = `${String(data['turn'])}:${String(data['step'])}`
-      if (type === 'llm/retry-started') attempts.set(stepKey, (attempts.get(stepKey) ?? 0) + 1)
+      if (type === 'llm/retry-started') {
+        const stepKey = `${String(data.turn)}:${String(data.step)}`
+        attempts.set(stepKey, (attempts.get(stepKey) ?? 0) + 1)
+        continue
+      }
+      if (item.type !== 'assistant/message' && item.type !== 'assistant/attempt') continue
+      const stepKey = `${item.data.turn}:${item.data.step}`
+      const key = `${stepKey}:${attempts.get(stepKey) ?? 0}`
       const observed = usageOf(item)
       if (observed !== undefined) {
         const buckets = tokenBuckets(observed.usage)
-        if (buckets === undefined) {
+        if (!buckets) {
           invalidSamples += 1
-        } else {
-          const key = `${observed.turn}:${observed.step}:${attempts.get(stepKey) ?? 0}`
-          const { date, hour } = calendar(item.time)
-          samples.set(key, {
-            buckets, date, hour,
-            ...currentModel === undefined ? {} : { model: currentModel },
-            ...currentReasoningEffort === undefined ? {} : { reasoningEffort: currentReasoningEffort },
-          })
-          routes.set(key, {
-            ...currentModel === undefined ? {} : { model: currentModel },
-            ...currentReasoningEffort === undefined ? {} : { reasoningEffort: currentReasoningEffort },
-          })
+          continue
         }
-      } else if (item.type === 'assistant/message') {
-        const key = `${item.data.turn}:${item.data.step}:${attempts.get(stepKey) ?? 0}`
-        routes.set(key, {
-          ...currentModel === undefined ? {} : { model: currentModel },
-          ...currentReasoningEffort === undefined ? {} : { reasoningEffort: currentReasoningEffort },
-        })
-      }
+        const { date, hour } = calendar(item.time)
+        const sample = { buckets, date, hour }
+        if (pending && samples.has(key) && !pending.has(key)) pending = undefined
+        samples.set(key, sample)
+        pending?.set(key, sample)
+      } else if (item.type !== 'assistant/message') continue
+      routes.set(key, route)
     }
   }
 
   function snapshot(): SessionUsageRow {
-    const viewDays = new Map([...days].map(([date, day]) => [date, { ...day }]))
-    const hours = new Map<string, UsageHour>()
+    if (!pending) {
+      dailyTokens.clear()
+      hours.clear()
+      tokens = zeroTokens()
+      totalTokens = validUsageSamples = 0
+    }
+    for (const { buckets, date, hour } of (pending ?? samples).values()) {
+      const { uncachedInput, output, cacheRead, cacheWrite } = buckets
+      // Validated buckets are non-negative integers. A safe grand total also
+      // bounds each individual bucket, date and hour.
+      const amount = uncachedInput + output + cacheRead + cacheWrite
+      const next = safeSum(totalTokens, amount)
+      if (next === undefined) continue
+      totalTokens = next
+      validUsageSamples += 1
+      tokens.uncachedInput += uncachedInput
+      tokens.output += output
+      tokens.cacheRead += cacheRead
+      tokens.cacheWrite += cacheWrite
+      dailyTokens.set(date, (dailyTokens.get(date) ?? 0) + amount)
+      const key = `${date}:${hour}`
+      const previous = hours.get(key)
+      if (previous) previous.tokens += amount
+      else hours.set(key, { date, hour, tokens: amount })
+    }
+    pending = new Map()
     const models = new Map<string, number>()
     const reasoningEfforts = new Map<string, number>()
-    let incompleteUsageSamples = invalidSamples
-    const tokens = zeroTokens()
-    let totalTokens = 0
-    let validUsageSamples = 0
-    for (const sample of samples.values()) {
-      const nextUncached = safeSum(tokens.uncachedInput, sample.buckets.uncachedInput)
-      const nextOutput = safeSum(tokens.output, sample.buckets.output)
-      const nextRead = safeSum(tokens.cacheRead, sample.buckets.cacheRead)
-      const nextWrite = safeSum(tokens.cacheWrite, sample.buckets.cacheWrite)
-      const sampleTotal = [
-        sample.buckets.uncachedInput,
-        sample.buckets.output,
-        sample.buckets.cacheRead,
-        sample.buckets.cacheWrite,
-      ].reduce<number | undefined>((sum, value) => sum === undefined ? undefined : safeSum(sum, value), 0)
-      const nextTotal = sampleTotal === undefined ? undefined : safeSum(totalTokens, sampleTotal)
-      if ([nextUncached, nextOutput, nextRead, nextWrite, sampleTotal, nextTotal].some(value => value === undefined)) {
-        incompleteUsageSamples += 1
-        continue
-      }
-      tokens.uncachedInput = nextUncached as number
-      tokens.output = nextOutput as number
-      tokens.cacheRead = nextRead as number
-      tokens.cacheWrite = nextWrite as number
-      totalTokens = nextTotal as number
-      const day = dayOf(viewDays, sample.date)
-      day.tokens += sampleTotal as number
-      const hourId = `${sample.date}:${sample.hour}`
-      const hour = hours.get(hourId) ?? { date: sample.date, hour: sample.hour, tokens: 0 }
-      hour.tokens += sampleTotal as number
-      hours.set(hourId, hour)
-      validUsageSamples += 1
-    }
-
     for (const route of routes.values()) {
       if (route.model !== undefined) increment(models, route.model)
       if (route.reasoningEffort !== undefined) increment(reasoningEfforts, route.reasoningEffort)
     }
 
-    const daily: UsageDay[] = [...viewDays]
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([date, day]) => ({ date, ...day }))
+    const daily: UsageDay[] = [...new Set([...days.keys(), ...dailyTokens.keys()])]
+      .sort((a, b) => a.localeCompare(b))
+      .map(date => {
+        const day = days.get(date)
+        return { date, humanMessages: day?.humanMessages ?? 0, tokens: dailyTokens.get(date) ?? 0, toolCalls: day?.toolCalls ?? 0 }
+      })
 
     return {
       sessionId: header.id,
       createdAt: header.createdAt,
       timeZone,
       lastSeq,
-      tokens,
+      tokens: { ...tokens },
       totalTokens,
-      incompleteUsageSamples,
+      incompleteUsageSamples: invalidSamples + (samples.size - validUsageSamples),
       validUsageSamples,
       completedTurnDurationMs,
       completedTurnCount,
       daily,
-      hourly: [...hours.values()].sort((a, b) => a.date.localeCompare(b.date) || a.hour - b.hour),
+      hourly: Array.from(hours.values(), hour => ({ ...hour })).sort((a, b) => a.date.localeCompare(b.date) || a.hour - b.hour),
       models: recordOf(models),
       reasoningEfforts: recordOf(reasoningEfforts),
       skills: recordOf(skills),

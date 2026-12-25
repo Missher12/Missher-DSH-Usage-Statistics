@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs'
 import { usageSnapshot, type aggregateUsageRows, type UsageTotals } from './aggregate.ts'
-import { usageDateKey } from './calendar.ts'
+import { sessionCalendar } from './fold.ts'
 import type { SessionUsageRow } from './types.ts'
 
 interface UsageExports extends WebAssembly.Exports {
@@ -29,7 +29,7 @@ export function loadRustUsageAggregator(): typeof aggregateUsageRows {
   const bytes = readFileSync(new URL('../lib/usage-aggregate.wasm', import.meta.url))
   const module = new WebAssembly.Module(new Uint8Array(bytes))
   return (rows, options) => {
-    const today = usageDateKey(options.now, options.timeZone)
+    const today = sessionCalendar(options.timeZone)(options.now).date
     const wasm = new WebAssembly.Instance(module).exports as UsageExports
     if (wasm.usage_abi_version() !== 1) throw new Error('unsupported usage aggregation ABI')
     return usageSnapshot(mergeRows(wasm, rows, today), rows.length, today, options)

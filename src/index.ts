@@ -10,7 +10,7 @@ import type { DomainFacility, DomainGlobal, KvTable } from '@deepseek-ai/dsh-sto
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import { requireHostCapability, SESSION_PERSISTENCE_CAPABILITY, STORAGE_DOMAIN_CAPABILITY, type CapabilityContext } from './capabilities.ts'
 import { aggregateUsageRows } from './aggregate.ts'
-import { createSessionUsageFold } from './fold.ts'
+import { createSessionUsageFold, sessionCalendar } from './fold.ts'
 import { loadRustUsageAggregator } from './rust-aggregate.ts'
 import { usageInsightsDomainSpec } from './spec.ts'
 import type { SessionUsageRow, UsageInsightsSnapshot } from './types.ts'
@@ -47,6 +47,8 @@ const MAX_REFRESH_TIMEOUT_MS = 60_000
 const SESSION_READ_CONCURRENCY = 3
 // Bound the backlog while the statistics page is closed.
 const MAX_LIVE_TAIL_EVENTS = 512
+const MIN_BATCH_FOR_ROW_UPDATE = 32
+const MAX_ROW_UPDATES = 16
 
 const countSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const countRecordSchema = z.record(z.string(), countSchema)
@@ -105,12 +107,38 @@ interface RefreshResult {
 
 interface LiveCacheRecord {
   record: CacheRecord
-  generation: number
   tail?: {
     session: Session
     fold: ReturnType<typeof createSessionUsageFold>
     events: SessionEvent[]
   }
+}
+
+/** Match one cache record to the exact durable identity and calendar zone. */
+function matches(record: CacheRecord, snapshot: SessionPersistenceSnapshot, timeZone: string): boolean {
+  return record.revision === String(snapshot.revision)
+    && record.createdAt === snapshot.header.createdAt
+    && record.timeZone === timeZone
+    && record.row.sessionId === String(snapshot.header.id)
+    && record.row.createdAt === record.createdAt
+    && record.row.timeZone === timeZone
+}
+
+function matchingRow(
+  raw: unknown,
+  snapshot: SessionPersistenceSnapshot,
+  timeZone: string,
+  parsed?: WeakMap<object, CacheRecord>,
+): SessionUsageRow | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  let record = parsed?.get(raw)
+  if (!record) {
+    const cached = cacheRecordSchema.safeParse(raw)
+    if (!cached.success) return undefined
+    record = cached.data
+    parsed?.set(raw, record)
+  }
+  return matches(record, snapshot, timeZone) ? record.row : undefined
 }
 
 /** Remote-only service exposing an immutable bounded usage snapshot. */
@@ -126,8 +154,8 @@ export class UsageStatistics extends TypertRemoteService {
   // new identities. Keep only validated copies, never memoize legacy table reads.
   private readonly parsedBatch = new WeakMap<object, CacheRecord>()
   private refreshInFlight: Promise<UsageInsightsSnapshot> | undefined
-  private readonly dirty = new Set<string>()
-  private readonly eventGeneration = new Map<string, number>()
+  // One invalidation counter per dirty session; no retained clean generations.
+  private readonly dirty = new Map<string, number>()
   private readonly liveRows = new Map<string, LiveCacheRecord>()
   private readonly refreshTimeoutMs: number
   /** undefined means lazy load; null disables the reducer after a runtime failure. */
@@ -137,7 +165,7 @@ export class UsageStatistics extends TypertRemoteService {
 
   constructor(ctx: Context, public config: Config = {}) {
     super(ctx, 'usageStatistics')
-    if (config.timeZone !== undefined) void new Intl.DateTimeFormat('en', { timeZone: config.timeZone }).format()
+    if (config.timeZone !== undefined) sessionCalendar(config.timeZone)
     const refreshTimeoutMs = config.refreshTimeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS
     if (!Number.isInteger(refreshTimeoutMs)
       || refreshTimeoutMs < MIN_REFRESH_TIMEOUT_MS
@@ -147,8 +175,7 @@ export class UsageStatistics extends TypertRemoteService {
     this.refreshTimeoutMs = refreshTimeoutMs
     ctx.on('session/event', (session: Session, event: SessionEvent) => {
       const id = String(session.id)
-      this.dirty.add(id)
-      this.eventGeneration.set(id, (this.eventGeneration.get(id) ?? 0) + 1)
+      this.invalidate(id)
       const cached = this.liveRows.get(id)
       const tail = cached?.tail
       if (cached && tail?.session === session && event.seq === cached.record.row.lastSeq + 1 + tail.events.length
@@ -159,13 +186,16 @@ export class UsageStatistics extends TypertRemoteService {
       }
     })
     ctx.on('session/disposed', (session: Session) => {
-      // Its next durable revision differs from any old cache record; allowing
-      // normal revision comparison avoids pinning every retired id dirty.
       const id = String(session.id)
-      this.dirty.delete(id)
-      this.eventGeneration.delete(id)
+      // Disposal during a pending read must not reset its generation to zero.
+      if (this.refreshInFlight) this.invalidate(id)
+      else this.dirty.delete(id)
       this.liveRows.delete(id)
     })
+  }
+
+  private invalidate(id: string): void {
+    this.dirty.set(id, (this.dirty.get(id) ?? 0) + 1)
   }
 
   /** Open the cache domain for the lifetime of this service. */
@@ -220,15 +250,16 @@ export class UsageStatistics extends TypertRemoteService {
   private async refreshWithin(signal: AbortSignal): Promise<UsageInsightsSnapshot> {
     const timeZone = this.config.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
     // Validate now so a bad override fails before any cache write.
-    void new Intl.DateTimeFormat('en', { timeZone }).format()
+    sessionCalendar(timeZone)
     const snapshots = await this.sessionPersistence.list({ signal })
     const table = this.requireTable()
-    const listedIds = new Set(snapshots.map(snapshot => String(snapshot.header.id)))
+    const listedIds = new Set<string>()
+    for (const snapshot of snapshots) listedIds.add(String(snapshot.header.id))
     for (const id of this.liveRows.keys()) {
       if (!listedIds.has(id)) this.liveRows.delete(id)
     }
-    for (const id of this.eventGeneration.keys()) {
-      if (!listedIds.has(id)) this.eventGeneration.delete(id)
+    for (const id of this.dirty.keys()) {
+      if (!listedIds.has(id)) this.dirty.delete(id)
     }
     const legacyIds = new Set(table.keys())
     const staleLegacy = [...legacyIds].filter(id => !listedIds.has(String(id)))
@@ -237,21 +268,27 @@ export class UsageStatistics extends TypertRemoteService {
       if (!listedIds.has(id)) (nextCache ??= new Map(this.cachedRows)).delete(id)
     }
 
-    // Unchanged, inactive rows need no live service lookup. Check dirtiness
-    // when each worker visits the snapshot, including after an awaited read.
+    // Consume validated inactive rows synchronously. After any awaited read,
+    // recheck the next session against the current event and live-session state.
     const { cachedRows, parsedBatch, liveRows, dirty } = this
-    const results = await this.mapConcurrent(snapshots, SESSION_READ_CONCURRENCY, snapshot => {
-      const id = String(snapshot.header.id)
-      const raw = cachedRows.get(id)
-      if (typeof raw === 'object' && raw !== null && !liveRows.has(id) && !dirty.has(id)) {
-        const record = parsedBatch.get(raw)
-        if (record && this.matches(record, snapshot, timeZone)) {
-          return Promise.resolve<RefreshResult>({ row: record.row, fromBatch: true })
-        }
+    const results = new Array<RefreshResult>(snapshots.length)
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < snapshots.length) {
+        const index = cursor++
+        const snapshot = snapshots[index]!
+        const id = String(snapshot.header.id)
+        const row = !liveRows.has(id) && !dirty.has(id)
+          ? matchingRow(cachedRows.get(id), snapshot, timeZone, parsedBatch)
+          : undefined
+        results[index] = row ? { row, fromBatch: true } : await this.rowFor(snapshot, timeZone, signal)
       }
-      return this.rowFor(snapshot, timeZone, signal)
-    })
+    }
+    await Promise.all(Array.from({ length: Math.min(snapshots.length, SESSION_READ_CONCURRENCY) }, worker))
     const rows: SessionUsageRow[] = []
+    // A single revision in a large batch can use the existing per-session
+    // table. Keep the global snapshot intact for compatible rollback.
+    let single: CacheRecord | undefined
     const replacedLegacy: SessionId[] = []
     let omittedSessions = 0
     for (const result of results) {
@@ -262,15 +299,53 @@ export class UsageStatistics extends TypertRemoteService {
       rows.push(result.row)
       const id = result.row.sessionId as SessionId
       if (result.cache !== undefined) {
-        (nextCache ??= new Map(this.cachedRows)).set(id, result.cache)
+        if (single) {
+          nextCache = new Map(cachedRows)
+          nextCache.set(single.row.sessionId, single)
+          single = undefined
+        }
+        if (nextCache) nextCache.set(id, result.cache)
+        else single = result.cache
         if (legacyIds.has(id)) replacedLegacy.push(id)
       } else if (result.fromBatch && legacyIds.has(id)) {
         // A previous refresh might have published the replacement but failed cleanup.
         staleLegacy.push(id)
       }
     }
-    const published = nextCache !== undefined && await this.publishCache(nextCache)
-    await this.deleteLegacyRows(published ? staleLegacy.concat(replacedLegacy) : staleLegacy)
+    let rowPublished = false
+    if (single) {
+      const id = single.row.sessionId as SessionId
+      const raw = cachedRows.get(id)
+      const base = typeof raw === 'object' && raw !== null ? parsedBatch.get(raw) : undefined
+      // Never let a still-matching global value shadow a correction. Bound the
+      // number of extra rows, and retain the batch-only path on older Hosts.
+      if (base && base.row.sessionId === id && base.createdAt === single.createdAt
+        && base.row.createdAt === base.createdAt && base.row.timeZone === base.timeZone
+        && base.timeZone === timeZone && base.revision !== single.revision
+        && cachedRows.size >= MIN_BATCH_FOR_ROW_UPDATE
+        && (legacyIds.size < MAX_ROW_UPDATES || legacyIds.has(id))
+        && typeof table.put === 'function') {
+        try {
+          await table.put(id, single)
+          rowPublished = true
+        } catch (error) {
+          this.ctx.logger.warn(`usage insights: session cache write failed: ${String(error)}`)
+        }
+      } else {
+        nextCache = new Map(cachedRows)
+        nextCache.set(id, single)
+      }
+    }
+    const batchPublished = nextCache !== undefined && await this.publishCache(nextCache)
+    if ((nextCache || single) && !batchPublished && !rowPublished) {
+      // An event may precede the visible revision change. Never serve an older
+      // matching row after a failed write, even if its revision is unchanged.
+      for (const { cache } of results) {
+        if (!cache) continue
+        this.invalidate(cache.row.sessionId)
+      }
+    }
+    await this.deleteLegacyRows(batchPublished ? staleLegacy.concat(replacedLegacy) : staleLegacy)
 
     const options = { now: Date.now(), timeZone, omittedSessions }
     if (this.rustAggregate !== null) {
@@ -292,7 +367,7 @@ export class UsageStatistics extends TypertRemoteService {
     signal: AbortSignal,
   ): Promise<RefreshResult> {
     const id = String(snapshot.header.id)
-    const generation = this.eventGeneration.get(id) ?? 0
+    const generation = this.dirty.get(id)
     const sessions = this.ctx.get('sessions') as { get(id: SessionId): Session | undefined } | undefined
     const live = sessions?.get(snapshot.header.id)
     const liveCached = this.liveRows.get(id)
@@ -300,25 +375,32 @@ export class UsageStatistics extends TypertRemoteService {
     if (live && liveCached && tail?.session === live && liveCached.record.timeZone === timeZone
       && liveCached.record.createdAt === snapshot.header.createdAt
       && live.seq === liveCached.record.row.lastSeq + 1 + tail.events.length) {
-      if (tail.events.length) {
-        tail.fold.append(tail.events)
-        tail.events.length = 0
-        liveCached.record = { ...liveCached.record, row: tail.fold.snapshot() }
-        liveCached.generation = generation
+      try {
+        if (tail.events.length) {
+          tail.fold.append(tail.events)
+          liveCached.record = { ...liveCached.record, row: tail.fold.snapshot() }
+          tail.events.length = 0
+        }
+        this.dirty.delete(id)
+        return { row: liveCached.record.row }
+      } catch {
+        // A partial append cannot be replayed into the same fold. Inspect the
+        // authoritative log instead; failure there omits only this session.
+        this.liveRows.delete(id)
       }
-      this.dirty.delete(id)
-      return { row: liveCached.record.row }
     }
     if (live && tail === undefined
-      && liveCached?.generation === generation
-      && this.matches(liveCached.record, snapshot, timeZone)
+      && liveCached
+      && matches(liveCached.record, snapshot, timeZone)
       && !this.dirty.has(id)) {
       return { row: liveCached.record.row }
     }
     if (!this.dirty.has(id) && tail === undefined) {
-      const batched = this.matchingRow(this.cachedRows.get(id), snapshot, timeZone, this.parsedBatch)
-      if (batched !== undefined) return { row: batched, fromBatch: true }
-      const legacy = this.matchingRow(this.requireTable().get(snapshot.header.id), snapshot, timeZone)
+      if (liveCached) {
+        const batched = matchingRow(this.cachedRows.get(id), snapshot, timeZone, this.parsedBatch)
+        if (batched !== undefined) return { row: batched, fromBatch: true }
+      }
+      const legacy = matchingRow(this.requireTable().get(snapshot.header.id), snapshot, timeZone)
       if (legacy !== undefined) return { row: legacy }
     }
     if (signal.aborted) return {}
@@ -353,7 +435,7 @@ export class UsageStatistics extends TypertRemoteService {
       // A Session event racing the inspection leaves this result useful for
       // the current response but ineligible for either cache. The next refresh
       // sees the newer generation and inspects again.
-      if ((this.eventGeneration.get(id) ?? 0) !== generation) return { row }
+      if (this.dirty.get(id) !== generation) return { row }
       this.dirty.delete(id)
       const currentSession = sessions?.get(snapshot.header.id)
       if (currentSession !== undefined) {
@@ -363,7 +445,7 @@ export class UsageStatistics extends TypertRemoteService {
           && live.inheritedEventCount === inheritedEventCount && live.header?.createdAt === record.createdAt
           ? { session: live, fold, events: [] }
           : undefined
-        this.liveRows.set(id, { record, generation, tail: currentTail })
+        this.liveRows.set(id, { record, tail: currentTail })
         return { row }
       }
       this.liveRows.delete(id)
@@ -376,49 +458,6 @@ export class UsageStatistics extends TypertRemoteService {
       this.ctx.logger.warn(`usage insights: omitted session "${snapshot.header.id}": ${String(error)}`)
       return {}
     }
-  }
-
-  /** Match one cache record to the exact durable identity and calendar zone. */
-  private matches(record: CacheRecord, snapshot: SessionPersistenceSnapshot, timeZone: string): boolean {
-    return record.revision === String(snapshot.revision)
-      && record.createdAt === snapshot.header.createdAt
-      && record.timeZone === timeZone
-  }
-
-  private matchingRow(
-    raw: unknown,
-    snapshot: SessionPersistenceSnapshot,
-    timeZone: string,
-    parsed?: WeakMap<object, CacheRecord>,
-  ): SessionUsageRow | undefined {
-    if (typeof raw !== 'object' || raw === null) return undefined
-    let record = parsed?.get(raw)
-    if (!record) {
-      const cached = cacheRecordSchema.safeParse(raw)
-      if (!cached.success) return undefined
-      record = cached.data
-      parsed?.set(raw, record)
-    }
-    return this.matches(record, snapshot, timeZone) ? record.row : undefined
-  }
-
-  /** Bounded ordered concurrency without exposing mutable worker state. */
-  private async mapConcurrent<T, R>(
-    values: readonly T[],
-    limit: number,
-    visit: (value: T) => Promise<R>,
-  ): Promise<R[]> {
-    const results = new Array<R>(values.length)
-    let cursor = 0
-    const worker = async (): Promise<void> => {
-      while (cursor < values.length) {
-        const index = cursor
-        cursor += 1
-        results[index] = await visit(values[index] as T)
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(limit, values.length) }, worker))
-    return results
   }
 
   /** Publish the new rows and deletions at the Host's durable write boundary. */

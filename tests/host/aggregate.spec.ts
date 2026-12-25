@@ -226,3 +226,17 @@ describe.each([
     expect(snapshot.hourly.tokens[4]).toBe(rounded)
   })
 })
+
+it('rebuilds grid values on each snapshot and changes labels at the local Sunday boundary', () => {
+  const now = Date.parse('2026-03-07T16:00:00Z')
+  const days = [{ date: '2026-03-07', tokens: 17, humanMessages: 1, toolCalls: 0 }]
+  for (const aggregate of [aggregateInTypeScript, loadRustUsageAggregator()]) {
+    const snapshot = (timeZone: string, daily = days) => aggregate([row({ daily })], { now, timeZone })
+    const utc = snapshot('UTC')
+    expect(utc.activity.at(-1)).toMatchObject({ date: '2026-03-07', tokens: 17, level: 4 })
+    utc.activity[370]!.date = 'changed'
+    expect(snapshot('UTC', []).activity.at(-1)).toMatchObject({ date: '2026-03-07', tokens: 0, level: 0 })
+    expect(snapshot('Asia/Shanghai').activity.at(-1)!.date).toBe('2026-03-14')
+    expect(snapshot('UTC').activity.at(-1)!.date).toBe('2026-03-07')
+  }
+})

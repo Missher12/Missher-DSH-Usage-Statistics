@@ -7,7 +7,7 @@ import type {
   UsageInsightsSnapshot,
   UsageTokenBuckets,
 } from './types.ts'
-import { usageDateKey } from './calendar.ts'
+import { sessionCalendar } from './fold.ts'
 
 /** Inputs that date one immutable aggregate cut. */
 export interface AggregateUsageOptions {
@@ -39,8 +39,12 @@ export interface UsageTotals {
 
 /** Parse a canonical date key onto the UTC calendar arithmetic plane. */
 function dayNumber(date: string): number {
-  const [year, month, day] = date.split('-').map(Number) as [number, number, number]
-  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000)
+  const separator = date.indexOf('-')
+  return Math.floor(Date.UTC(
+    Number(date.slice(0, separator)),
+    Number(date.slice(separator + 1, separator + 3)) - 1,
+    Number(date.slice(separator + 4)),
+  ) / 86_400_000)
 }
 
 /** Format a UTC calendar day number as a canonical date key. */
@@ -50,16 +54,22 @@ function dateFromDayNumber(value: number): string {
 
 /** Add one named count map into the aggregate. */
 function mergeCounts(target: Map<string, number>, values: Record<string, number>): void {
-  for (const [name, count] of Object.entries(values)) {
-    target.set(name, (target.get(name) ?? 0) + count)
+  for (const name in values) {
+    if (Object.hasOwn(values, name)) target.set(name, (target.get(name) ?? 0) + values[name]!)
   }
 }
 
 /** Resolve a deterministic most-used key. */
 function mostUsed(values: ReadonlyMap<string, number>): string | null {
-  return [...values]
-    .sort(([leftName, leftCount], [rightName, rightCount]) =>
-      rightCount - leftCount || leftName.localeCompare(rightName))[0]?.[0] ?? null
+  let name: string | null = null
+  let count = -1
+  for (const [key, value] of values) {
+    if (name === null || value > count || (value === count && key.localeCompare(name) < 0)) {
+      name = key
+      count = value
+    }
+  }
+  return name
 }
 
 /** Longest consecutive run across canonical local date keys. */
@@ -77,12 +87,10 @@ function longestStreak(active: ReadonlySet<string>): number {
 }
 
 /** Current consecutive run ending today, or yesterday when today is quiet. */
-function currentStreak(active: ReadonlySet<string>, today: string): number {
-  const todayNumber = dayNumber(today)
+function currentStreak(active: ReadonlySet<string>, today: string, todayNumber: number): number {
   let cursor = active.has(today) ? todayNumber : todayNumber - 1
-  if (!active.has(dateFromDayNumber(cursor))) return 0
   let count = 0
-  while (active.has(dateFromDayNumber(cursor))) {
+  while (active.has(grid?.dates[cursor - grid.start] ?? dateFromDayNumber(cursor))) {
     count += 1
     cursor -= 1
   }
@@ -106,7 +114,7 @@ export function aggregateUsageRows(
   rows: readonly SessionUsageRow[],
   options: AggregateUsageOptions,
 ): UsageInsightsSnapshot {
-  const today = usageDateKey(options.now, options.timeZone)
+  const today = sessionCalendar(options.timeZone)(options.now).date
   const days = new Map<string, DayTotals>()
   const hourlyTokens = Array<number>(24).fill(0)
   const models = new Map<string, number>()
@@ -154,6 +162,9 @@ export function aggregateUsageRows(
   }, rows.length, today, options)
 }
 
+// Reuse only the 53 week grid labels. All values are rebuilt from this cut.
+let grid: { start: number; dates: string[] } | undefined
+
 /** Keep date arithmetic, display levels and locale-sensitive tie breaks shared. */
 export function usageSnapshot(
   totals: UsageTotals,
@@ -178,17 +189,18 @@ export function usageSnapshot(
   const todayNumber = dayNumber(today)
   const sundayOffset = new Date(todayNumber * 86_400_000).getUTCDay()
   const start = todayNumber - sundayOffset - 52 * 7
-  const visibleValues: number[] = []
-  for (let offset = 0; offset < 371; offset += 1) {
-    const value = days.get(dateFromDayNumber(start + offset))
-    visibleValues.push(value === undefined ? 0 : Math.max(value.tokens, value.humanMessages + value.toolCalls > 0 ? 1 : 0))
+  if (grid?.start !== start) {
+    grid = { start, dates: Array.from({ length: 371 }, (_, i) => dateFromDayNumber(start + i)) }
   }
-  const maximum = Math.max(0, ...visibleValues)
-  const activity: UsageActivityDay[] = visibleValues.map((value, offset) => {
-    const date = dateFromDayNumber(start + offset)
-    const day = days.get(date) ?? { humanMessages: 0, tokens: 0, toolCalls: 0 }
-    return { date, ...day, level: intensity(value, maximum) }
+  const weight = (day: DayTotals) => Math.max(day.tokens, day.humanMessages + day.toolCalls > 0 ? 1 : 0)
+  let maximum = 0
+  const empty = { humanMessages: 0, tokens: 0, toolCalls: 0 }
+  const activity: UsageActivityDay[] = grid.dates.map(date => {
+    const day = days.get(date) ?? empty
+    maximum = Math.max(maximum, weight(day))
+    return { date, ...day, level: 0 }
   })
+  for (const day of activity) day.level = intensity(weight(day), maximum)
 
   const features: UsageFeature[] = [
     ...[...skills].map(([name, count]) => ({ kind: 'skill' as const, name, count })),
@@ -209,7 +221,7 @@ export function usageSnapshot(
       totalTokens,
       peakDailyTokens: validUsageSamples === 0 ? null : peakDailyTokens,
       longestSessionMs: totals.completedTurnCount === 0 ? null : totals.longestSessionMs,
-      currentStreakDays: currentStreak(humanDays, today),
+      currentStreakDays: currentStreak(humanDays, today, todayNumber),
       longestStreakDays: longestStreak(humanDays),
     },
     insights: {

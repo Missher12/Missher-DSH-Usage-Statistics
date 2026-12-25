@@ -515,3 +515,139 @@ describe('UsageStatistics', () => {
     expect(durableRows(pool).get('one')).toMatchObject({ schemaVersion: 5, revision: 'r1' })
   })
 })
+
+it('rechecks a warmed row dirtied while all three readers await other revisions', async () => {
+  const readers = ['a', 'b', 'c'].map(id => stored(id, 'r1', []))
+  const target = stored('target', 'same', [])
+  const { ctx, gateway, persistence } = await harness([...readers, stored('unchanged', 'r1', []), target])
+  await gateway.snapshot()
+  await gateway.snapshot()
+  persistence.open.mockClear()
+  for (const log of readers) log.revision = 'r2'
+  readers[0]!.onRead = () => {
+    const event = userEvent(0, '2026-08-18T00:00:00Z')
+    target.events.push(event)
+    ctx.emit('session/event', { id: target.header.id } as Session, event)
+  }
+  expect((await gateway.snapshot()).insights.chatDays).toBe(1)
+  expect(persistence.open.mock.calls.map(call => call[0])).toEqual(['a', 'b', 'c', 'target'])
+  await gateway.snapshot()
+  expect(persistence.open).toHaveBeenCalledTimes(4)
+})
+
+describe('derived cache isolation and recovery', () => {
+  const first = () => userEvent(0, '2026-08-17T12:00:00Z')
+  const next = () => userEvent(1, '2026-08-18T12:00:00Z')
+  const many = () => Array.from({ length: 40 }, (_, i) => stored('test-' + i, 'r1', [first()]))
+
+  it.each(['sessionId', 'createdAt', 'timeZone'])('rejects a cached row with a mismatched inner %s', async field => {
+    const log = stored('one', 'r1', [first()])
+    const { gateway, pool } = await harness([log])
+    await gateway.snapshot()
+    const record = durableRows(pool).get('one') as { row: Record<string, unknown> }
+    record.row[field] = field === 'createdAt' ? 123 : 'other'
+    const reopened = await harness([log], pool)
+    expect((await reopened.gateway.snapshot()).sessionCount).toBe(1)
+    expect(reopened.persistence.open).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not publish a read interrupted by both an append and a disposal', async () => {
+    const log = stored('race', 'r1', [first()])
+    const { ctx, gateway, pool } = await harness([log])
+    log.onClose = () => {
+      delete log.onClose
+      log.events.push(next())
+      const live = { id: log.header.id } as Session
+      ctx.emit('session/event', live, log.events[1]!)
+      ctx.emit('session/disposed', live)
+    }
+    await gateway.snapshot()
+    expect(durableRows(pool).size).toBe(0)
+    expect((await gateway.snapshot()).insights.chatDays).toBe(2)
+  })
+
+  it('refolds a malformed tail from storage and drops partially applied state', async () => {
+    const log = stored('live', 'r1', [first()])
+    const live = { id: log.header.id, header: log.header, seq: 1, inheritedEventCount: 0 }
+    const { ctx, gateway, persistence } = await harness([log], undefined, undefined, undefined,
+      new Map([['live', live as unknown as Session]]))
+    await gateway.snapshot()
+    log.events.push(next())
+    live.seq++
+    ctx.emit('session/event', live as unknown as Session, { ...next(), time: NaN })
+    const result = await gateway.snapshot()
+    expect(result.omittedSessions).toBe(0)
+    expect(result.insights.chatDays).toBe(2)
+    expect(persistence.open).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses one durable row across restarts, retries a failed write and cleans deleted sessions', async () => {
+    const logs = many()
+    const log = logs[0]!
+    const { gateway, pool, persistence } = await harness(logs)
+    await gateway.snapshot()
+    const media = pool.media.get('missher_usage_statistics')!
+    const batch = media.global
+    persistence.open.mockClear()
+    log.revision = 'r2'
+    log.events.push(next())
+    pool.failNextWrites = 1
+    expect((await gateway.snapshot()).insights.chatDays).toBe(2)
+    expect(media.tables.get('sessions')?.has('test-0')).toBeFalsy()
+    expect((await gateway.snapshot()).insights.chatDays).toBe(2)
+    expect(persistence.open).toHaveBeenCalledTimes(2)
+    expect(media.global).toBe(batch)
+    expect(media.tables.get('sessions')!.get('test-0')).toMatchObject({ revision: 'r2' })
+    const reopened = await harness(logs, pool)
+    expect((await reopened.gateway.snapshot()).insights.chatDays).toBe(2)
+    expect(reopened.persistence.open).not.toHaveBeenCalled()
+    reopened.logs.delete('test-0')
+    expect((await reopened.gateway.snapshot()).insights.chatDays).toBe(1)
+    expect(durableRows(pool).has('test-0')).toBe(false)
+  })
+
+  it('keeps two competing revisions in the global batch when changing multiple sessions', async () => {
+    const logs = many()
+    const { gateway, pool } = await harness(logs)
+    await gateway.snapshot()
+    logs[0]!.revision = 'r2'
+    await gateway.snapshot()
+    for (const log of logs.slice(0, 2)) {
+      log.revision = 'r3'
+      log.events.push(next())
+    }
+    await gateway.snapshot()
+    for (const log of logs.slice(0, 2)) {
+      expect(durableRows(pool).get(String(log.header.id))).toMatchObject({ revision: 'r3' })
+      expect(pool.media.get('missher_usage_statistics')!.tables.get('sessions')?.has(log.header.id)).toBeFalsy()
+    }
+  })
+})
+
+it('never revives an invalidated same-revision row after a cache write fails', async () => {
+  const log = stored('fixed-revision', 'r1', [userEvent(0, '2026-08-17T00:00:00Z')])
+  const { gateway, pool, ctx, persistence } = await harness([log])
+  expect((await gateway.snapshot()).insights.chatDays).toBe(1)
+  const event = userEvent(1, '2026-08-18T00:00:00Z')
+  log.events.push(event)
+  ctx.emit('session/event', { id: log.header.id } as Session, event)
+  pool.failNextWrites = 1
+  for (let i = 0; i < 3; i++) expect((await gateway.snapshot()).insights.chatDays).toBe(2)
+  expect(persistence.open).toHaveBeenCalledTimes(3)
+})
+
+it('bounds the extra session rows and reopens all revisions without rereading unchanged history', async () => {
+  const logs = Array.from({ length: 48 }, (_, i) => stored('s' + i, 'r1', []))
+  const { gateway, pool } = await harness(logs)
+  await gateway.snapshot()
+  for (const log of logs.slice(0, 20)) {
+    log.revision = 'r2'
+    log.events.push(userEvent(0, '2026-08-16T00:00:00Z'))
+    await gateway.snapshot()
+  }
+  expect(pool.media.get('missher_usage_statistics')!.tables.get('sessions')!.size).toBeLessThanOrEqual(16)
+  const reopened = await harness(logs, pool)
+  const result = await reopened.gateway.snapshot()
+  expect(result.insights.chatDays).toBe(1)
+  expect(reopened.persistence.open).not.toHaveBeenCalled()
+})

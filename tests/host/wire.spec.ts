@@ -18,3 +18,15 @@ describe('independent statistics Remote', () => {
     expect(() => codec.parse({...snapshot, activity: 'invalid'})).toThrow()
   })
 })
+
+it('rejects invalid dates, broken hour vectors and non-finite counts on the wire', () => {
+  const snapshot = aggregateUsageRows([], { now: Date.now(), timeZone: 'UTC' })
+  const codec = TYPERT_REMOTE.descriptors[0].result.create()
+  for (const hourly of [
+    { ...snapshot.hourly, date: 'incorrect' },
+    { ...snapshot.hourly, tokens: Array(23).fill(0) },
+    { ...snapshot.hourly, tokens: Array(25).fill(0) },
+    { ...snapshot.hourly, tokens: Array(24).fill(-1) },
+    { ...snapshot.hourly, tokens: Array(24).fill(Infinity) },
+  ]) expect(() => codec.parse({ ...snapshot, hourly })).toThrow()
+})

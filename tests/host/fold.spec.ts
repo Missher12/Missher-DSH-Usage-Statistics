@@ -409,3 +409,45 @@ describe('hourly attribution', () => {
     for (const day of row.daily) expect(row.hourly.filter(hour => hour.date === day.date).reduce((sum, hour) => sum + hour.tokens, 0)).toBe(day.tokens)
   })
 })
+
+describe('live fold snapshots', () => {
+  const sample = (seq: number, turn: number, inputTokens: number, day = 1) => ({
+    ...assistant(turn, 1, { inputTokens, outputTokens: 0 }),
+    seq: SessionSeq(seq), time: Date.UTC(2026, 2, day, 6),
+  })
+
+  it('reconsiders later samples skipped for overflow when an older key moves to a new day', () => {
+    const fold = createSessionUsageFold(header(), 'UTC', 0)
+    const events = [sample(0, 1, Number.MAX_SAFE_INTEGER), sample(1, 2, 9)]
+    fold.append(events)
+    expect(fold.snapshot()).toMatchObject({ validUsageSamples: 1, incompleteUsageSamples: 1 })
+    for (const ev of [sample(2, 1, 3, 2), sample(3, 3, 5), sample(4, 2, Number.MAX_SAFE_INTEGER)]) {
+      fold.append([ev])
+      events.push(ev)
+      expect(fold.snapshot()).toEqual(foldSessionUsage(header(), events, 'UTC'))
+    }
+    expect(fold.snapshot().hourly).toEqual([
+      { date: '2026-03-01', hour: 6, tokens: 5 },
+      { date: '2026-03-02', hour: 6, tokens: 3 },
+    ])
+  })
+
+  it('keeps previous results isolated and only counts the final valid value of a new key', () => {
+    const fold = createSessionUsageFold(header(), 'UTC', 0)
+    fold.append([sample(0, 1, 8)])
+    const old = fold.snapshot()
+    const copy = fold.snapshot()
+    copy.hourly[0]!.tokens = copy.tokens.uncachedInput = 99
+    fold.append([sample(1, 2, 2), sample(2, 2, 4), sample(3, 2, -1)])
+    expect(fold.snapshot()).toMatchObject({
+      hourly: [{ tokens: 12 }], tokens: { uncachedInput: 12 }, incompleteUsageSamples: 1,
+    })
+    expect(old).toMatchObject({ hourly: [{ tokens: 8 }], tokens: { uncachedInput: 8 } })
+  })
+})
+
+it('does not reuse a valid calendar second beyond the JavaScript timestamp limit', () => {
+  const limit = 8_640_000_000_000_000
+  const fold = createSessionUsageFold(header({ createdAt: limit }), 'UTC', 0)
+  expect(() => fold.append([{ ...assistant(1, 1, { inputTokens: 1, outputTokens: 0 }), time: limit + 1 }])).toThrow(RangeError)
+})

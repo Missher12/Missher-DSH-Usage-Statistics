@@ -1,5 +1,5 @@
 /** Snapshot descriptor for the DSH 0.1.7 lazy-codec Remote protocol. */
-import { z } from 'zod'
+import * as z from 'zod/mini'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 
 function snapshotSchema() {
@@ -10,8 +10,8 @@ function snapshotSchema() {
   'omittedSessions': z.number(),
   'incompleteUsageSamples': z.number(),
   'hourly': z.object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    tokens: z.array(z.number().nonnegative()).length(24),
+    date: z.string().check(z.regex(/^\d{4}-\d{2}-\d{2}$/)),
+    tokens: z.array(z.number().check(z.nonnegative())).check(z.length(24)),
   }),
   'summary': z.object({
   'totalTokens': z.union([z.literal(null), z.number()]),
