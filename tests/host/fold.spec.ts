@@ -451,3 +451,23 @@ it('does not reuse a valid calendar second beyond the JavaScript timestamp limit
   const fold = createSessionUsageFold(header({ createdAt: limit }), 'UTC', 0)
   expect(() => fold.append([{ ...assistant(1, 1, { inputTokens: 1, outputTokens: 0 }), time: limit + 1 }])).toThrow(RangeError)
 })
+
+it('keeps a finished attempt when the same step settles again without a retry event', () => {
+  const first = event(0, '2026-03-01T23:59:59Z', 'assistant/attempt', {
+    turn: 1, step: 0,
+    stream: [
+      { type: 'chunk', time: 1, chunk: { type: 'usage', usage: { inputTokens: 9, outputTokens: 4, cacheReadTokens: 2, cacheWriteTokens: 1 } } },
+      { type: 'chunk', time: 2, chunk: { type: 'finish', reason: { kind: 'stop' } } },
+    ],
+  })
+  const next = { ...assistant(1, 0, { inputTokens: 20, outputTokens: 5 }), seq: SessionSeq(1), time: Date.parse('2026-03-02T00:00:01Z') }
+  const fold = createSessionUsageFold(header(), 'UTC', 0)
+  fold.append([first])
+  expect(fold.snapshot().totalTokens).toBe(16)
+  fold.append([next])
+  const row = fold.snapshot()
+  expect(row.totalTokens).toBe(41)
+  expect(row.validUsageSamples).toBe(2)
+  expect(row.hourly).toEqual([{ date: '2026-03-01', hour: 23, tokens: 16 }, { date: '2026-03-02', hour: 0, tokens: 25 }])
+  expect(row).toEqual(foldSessionUsage(header(), [first, next], 'UTC'))
+})

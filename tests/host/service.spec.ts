@@ -460,7 +460,7 @@ describe('UsageStatistics', () => {
     expect(snapshot.sessionCount).toBe(1)
     expect(persistence.open).toHaveBeenCalledTimes(1)
     const rebuilt = durableRows(pool).get('one')
-    expect(rebuilt).toMatchObject({ schemaVersion: 5 })
+    expect(rebuilt).toMatchObject({ schemaVersion: 6 })
     expect(rebuilt).not.toHaveProperty('secretPrompt')
     expect(pool.media.get('missher_usage_statistics')?.tables.get('sessions')?.has('one')).toBe(false)
   })
@@ -512,7 +512,7 @@ describe('UsageStatistics', () => {
     expect((await gateway.snapshot()).sessionCount).toBe(1)
     expect(persistence.open).toHaveBeenCalledTimes(1)
     expect(legacyRows.has('one')).toBe(false)
-    expect(durableRows(pool).get('one')).toMatchObject({ schemaVersion: 5, revision: 'r1' })
+    expect(durableRows(pool).get('one')).toMatchObject({ schemaVersion: 6, revision: 'r1' })
   })
 })
 
@@ -650,4 +650,19 @@ it('bounds the extra session rows and reopens all revisions without rereading un
   const result = await reopened.gateway.snapshot()
   expect(result.insights.chatDays).toBe(1)
   expect(reopened.persistence.open).not.toHaveBeenCalled()
+})
+
+it('rebuilds a v5 row once even with unchanged session identity and revision', async () => {
+  const log = stored('one', 'r1', [userEvent(0, '2026-08-17T12:00:00Z')])
+  const { gateway, pool } = await harness([log])
+  await gateway.snapshot()
+  const old = durableRows(pool).get('one') as { schemaVersion: number }
+  old.schemaVersion = 5
+  const reopened = await harness([log], pool)
+  await reopened.gateway.snapshot()
+  expect(reopened.persistence.open).toHaveBeenCalledTimes(1)
+  expect(durableRows(pool).get('one')).toMatchObject({ schemaVersion: 6 })
+  const warm = await harness([log], pool)
+  await warm.gateway.snapshot()
+  expect(warm.persistence.open).not.toHaveBeenCalled()
 })

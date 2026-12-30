@@ -1,16 +1,16 @@
 # DeepSeek Harness Usage Statistics
 
-**1.0.8** · In an isolated DSH host on an Intel Mac, refreshing 128 cached sessions took 27.67 ms, down 41.2% from 47.07 ms in 1.0.7. Web host startup took 5.6% longer.
+**Usage Statistics 1.0.9 supports DSH 0.4.0-rc.2 and 0.4.1-alpha.1 on the Web.**
 
-**Usage Statistics 1.0.8 supports [DSH 0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)**, a prerelease of the host.
+This release fixes an undercount when a step makes consecutive model calls. Once an attempt finishes with recorded usage, both calls count even if the host skips the retry marker. Repeated reports for an unfinished attempt still use the last valid sample.
 
-Repeated refreshes reuse validated session statistics and local calendar calculations. The existing Rust/WASM reducer, JavaScript fallback and cache format are unchanged. Large histories benefited most in testing. Small histories showed no consistent improvement on first open.
+The first refresh after upgrading rebuilds older statistics caches. This can take longer for large histories. Original sessions remain unchanged.
 
-On an Intel Mac, we tested first open, refresh, the 53-week heatmap, hourly activity and incremental updates with synthetic sessions in the official DSH Web host using an isolated profile. Other platforms and full desktop interaction remain unverified.
+We verified the runtime files in isolated Web hosts on an Intel Mac, including activation, statistics retrieval and the hourly chart in Settings. Full desktop interaction and other platforms remain untested. See the [validation notes](VALIDATION.md).
 
 ![Usage Statistics · 用量统计（品牌插画）](docs/images/cover-v2.png)
 
-[简体中文](README.md) · [Download 1.0.8 and checksums](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.8) · [Desktop application](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
+[简体中文](README.md) · [Download 1.0.9 and checksums](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases/tag/v1.0.9) · [Desktop application](https://github.com/Missher12/Missher-DeepseekHarness-Desktop)
 
 Local session and Token statistics with daily and hourly activity charts for DeepSeek Harness.
 
@@ -85,7 +85,7 @@ Back up the active profile before updating. Keep the same package name and avoid
 For an initialized **Web/CLI profile** named `web`:
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-usage-statistics-1.0.8.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-usage-statistics-1.0.9.tgz
 dsh --profile web --no-open
 # After stopping the Web profile:
 dsh plugin --profile web remove @missher/dsh-usage-statistics
@@ -104,7 +104,7 @@ Only readable sessions in the current Harness data directory are included. This 
 - Cache hit rate is cache-read Tokens divided by all input Tokens. Session duration sums completed turns' active durations, excluding idle time between turns.
 - Model and reasoning-effort values describe recorded history, not current defaults or declared model capabilities. The combined tool/skill ranking shows the top five entries.
 
-The Host reads through the session persistence service and writes only the plugin's rebuildable `missher_usage_statistics` cache (domain 1, row format 5). Version 1.0.2 rebuilds older rows to include nested tool calls recorded by newer hosts. The browser stores a snapshot and color preference. The plugin does not scan private log formats directly, edit original sessions, or repair/migrate historical logs. Unreadable records are reported as omitted.
+The Host reads through the session persistence service and writes only the plugin's rebuildable `missher_usage_statistics` cache (domain 1, row format 6). The browser stores a snapshot and color preference. The plugin does not scan private log formats directly, edit original sessions, or repair/migrate historical logs. Unreadable records are reported as omitted.
 
 It registers no model tools, adds no prompts, calls no model and uploads no statistics. It does not provide cross-device sync, cost forecasts or current-session context management. Large histories may take longer to scan. The default session read deadline is 12 seconds. Advanced options are `timeZone` (an IANA time zone) and `refreshTimeoutMs` (10–60000 milliseconds).
 
@@ -124,7 +124,7 @@ pnpm pack:bundle
 
 The build compiles the Rust usage reducer into `lib/usage-aggregate.wasm`. Installing and running the archive requires no Rust toolchain. The host still handles sessions and cached rows. If WebAssembly is unavailable, the service logs the failure once and uses the TypeScript reducer. [Rust standard library notices](licenses/rust-standard-library.html)
 
-The host commits new and recomputed cache rows together per refresh. Unchanged legacy rows remain readable. After a rollback, the old version can rebuild new cache rows from sessions.
+The host commits new and recomputed cache rows together per refresh. Unchanged sessions can reuse rows of the same format. After a rollback, the older version can rebuild its cache from sessions using its original counting rules.
 
 The host can inspect up to three sessions at a time. Opening the page or refreshing manually starts another batch when the first batch leaves sessions unread. Further batches run while the number of unread sessions keeps falling. The page reports any remaining omissions and saves only complete snapshots for the next visit. Missing historical token records are reported separately.
 

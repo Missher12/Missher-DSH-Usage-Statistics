@@ -2,9 +2,9 @@
 
 [中文完整说明](README.md) · [Full English instructions](README.en.md#install-and-use)
 
-本插件是可卸载的 Harness Bundle，包名 `@missher/dsh-usage-statistics`。当前版本为 **0.2.2**，安装包与校验值以 [Releases](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases) 为准。宿主与平台的实测范围见 [VALIDATION.md](VALIDATION.md)。
+本插件是可卸载的 Harness Bundle，包名 `@missher/dsh-usage-statistics`。当前版本为 **1.0.9**，安装包与校验值以 [Releases](https://github.com/Missher12/Missher-DSH-Usage-Statistics/releases) 为准。宿主与平台的实测范围见 [VALIDATION.md](VALIDATION.md)。
 
-0.2.2 已在三个真实宿主上验证同一份 tgz 的安装、启动、快照、派生缓存重建、重启与卸载重装：Missher 配套 rc.2（Cordis 4.0.4 / Schemastery 3.18.4）、Missher 配套 alpha.2（4.0.5-alpha.1 / 3.18.5-alpha.1）与纯官方 npm runtime 0.2.1-alpha.5（4.0.5 / 3.18.5）。缺整个必需服务时由宿主 Loader 报出等待（`pending (waiting for service: …)`）；服务存在但缺成员时由插件报出确切缺失成员；只有可选的实时会话索引缺失时统计仍完整。原生日常 Electron、macOS、Windows 与 Apple Silicon 本轮未验证。
+1.0.9 支持 DSH 0.4.0-rc.2 和 0.4.1-alpha.1 的 Web 端。运行文件已在 Intel Mac 上的隔离 Web 宿主中验证。完整桌面交互与其他平台未验证。
 
 ## 桌面版
 
@@ -19,7 +19,7 @@
 对已初始化的 `web` profile：
 
 ```sh
-dsh plugin --profile web add /absolute/path/to/missher-dsh-usage-statistics-0.2.2.tgz
+dsh plugin --profile web add /absolute/path/to/missher-dsh-usage-statistics-1.0.9.tgz
 dsh --profile web --no-open
 # 正常停止该 profile 后卸载：
 dsh plugin --profile web remove @missher/dsh-usage-statistics
@@ -37,6 +37,6 @@ dsh plugin --profile web remove @missher/dsh-usage-statistics
 
 在插件管理页切换本插件的启用开关；没有热加载时按宿主提示正常重启。停用保留安装文件，可重新启用；卸载则从同一入口移除包、统计页面和服务。
 
-插件不删除原始会话、模型配置或凭据。派生缓存、浏览器快照和颜色偏好保留；缓存可重建。更新前备份当前 profile，按正常安装流程更新相同包名。0.2.1 与 `0.2.1-local.9` 运行代码一致，不增加缓存迁移。回退可安装 Releases 中保留的旧版本；不要用旧备份覆盖新的原始会话。
+插件不删除原始会话、模型配置或凭据。派生缓存、浏览器快照和颜色偏好保留；缓存可重建。更新前备份当前 profile，按正常安装流程更新相同包名。1.0.9 首次刷新会重建旧统计缓存，历史会话较多时可能耗时更长。回退可安装 Releases 中保留的旧版本；不要用旧备份覆盖新的原始会话。
 
 If a release is not yet listed, it is not publicly downloadable. The source version and published assets are separate facts; always select an available release and verify its checksum.

@@ -87,8 +87,8 @@ const rowSchema: z.ZodType<SessionUsageRow> = z.object({
   tools: countRecordSchema,
 }).strict()
 
-// Rebuild older rows so historical nested tool calls are included.
-const CACHE_ROW_VERSION = 5
+// Older rows can omit a finished attempt followed by a second settlement.
+const CACHE_ROW_VERSION = 6
 const cacheRecordSchema = z.object({
   schemaVersion: z.literal(CACHE_ROW_VERSION),
   revision: z.string(),

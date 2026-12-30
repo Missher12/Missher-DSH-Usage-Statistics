@@ -230,6 +230,12 @@ export function createSessionUsageFold(header: SessionHeader, timeZone: string, 
         if (pending && samples.has(key) && !pending.has(key)) pending = undefined
         samples.set(key, sample)
         pending?.set(key, sample)
+        // A settled attempt with a finish chunk is a separate billed call,
+        // even if the next call on this step has no retry-started event.
+        if (item.type === 'assistant/attempt'
+          && item.data.stream.some(record => record?.type === 'chunk' && record.chunk.type === 'finish')) {
+          attempts.set(stepKey, (attempts.get(stepKey) ?? 0) + 1)
+        }
       } else if (item.type !== 'assistant/message') continue
       routes.set(key, route)
     }
